@@ -607,6 +607,53 @@ def outgoing_locked(s,id):
     r=room_of(s,id)
     return bool(r and r["phase"]=="playing" and r.get("scoreEscrow",r.get("scoreReserve",0))<r.get("scoreReserve",0))
 
+def registration_watch(s):
+    # Review only existing ledger and registration records, not devices or private chats.
+    current=datetime.datetime.now(datetime.timezone.utc)
+    windows=(("10分",10,3),("1時間",60,5),("24時間",1440,8))
+    cutoffs={label:(current-datetime.timedelta(minutes=minutes)).isoformat() for label,minutes,_ in windows}
+    week=(current-datetime.timedelta(days=7)).isoformat()
+    created={}
+    for e in s["events"]:
+        if e["kind"]=="register":
+            created.setdefault(e["actor"],e["at"])
+    counts=[{"label":label,"count":sum(at>=cutoffs[label] for at in created.values()),"threshold":threshold} for label,_,threshold in windows]
+    alerts=[{"label":x["label"],"count":x["count"],"threshold":x["threshold"]} for x in counts if x["count"]>=x["threshold"]]
+    recent={k:at for k,at in created.items() if at>=week and k in s["users"]}
+    watched={k:at for k,at in created.items() if k in s["users"] and (at>=week or s["users"][k].get("pendingApproval") and not s["users"][k].get("deleted"))}
+    stats={k:{"sent":0,"received":0,"sendCount":0,"receiveCount":0,"gameNet":0,"gameCount":0,"reward":0,"lastActivity":None,"sentTo":{}} for k in watched}
+    for e in s["events"]:
+        kind=e["kind"]; at=e.get("at","")
+        if kind in ("login","logout","register","send","room_result","task_reward","loan","repay","registration_approved"):
+            for k in e.get("people",[]):
+                if k in stats and (stats[k]["lastActivity"] or "")<at: stats[k]["lastActivity"]=at
+        if e.get("reversed") or kind not in ("send","room_result","task_reward"): continue
+        changes=e.get("net",{}) if kind=="room_result" else e.get("delta",{})
+        for k,v in changes.items():
+            if k not in stats: continue
+            x=stats[k]
+            if kind=="send":
+                if v<0:
+                    x["sent"]-=v; x["sendCount"]+=1
+                    for j,w in changes.items():
+                        if w>0: x["sentTo"][j]=x["sentTo"].get(j,0)+w
+                elif v>0: x["received"]+=v; x["receiveCount"]+=1
+            elif kind=="room_result":
+                x["gameNet"]+=v; x["gameCount"]+=1
+            elif kind=="task_reward" and v>0: x["reward"]+=v
+    rows=[]
+    for k,at in sorted(watched.items(),key=lambda p:p[1],reverse=True):
+        u=s["users"][k]; x=stats[k]
+        try: age=max(0,int((current-datetime.datetime.fromisoformat(at)).total_seconds()//60))
+        except (TypeError,ValueError): age=None
+        flags=[]
+        if u["balance"]<0: flags.append("マイナス残高")
+        if x["sent"]>=500 and x["sentTo"] and max(x["sentTo"].values())*5>=4*x["sent"]: flags.append("送金先の集中（500銭以上・80%以上）")
+        if x["gameNet"]>=1000: flags.append("対戦純増1,000銭以上")
+        destinations=[{"id":j,"name":s["users"].get(j,{}).get("name","不明"),"amount":v} for j,v in sorted(x["sentTo"].items(),key=lambda p:p[1],reverse=True)[:3]]
+        rows.append({"id":k,"name":u["name"],"registeredAt":at,"ageMinutes":age,"balance":u["balance"],"pending":bool(u.get("pendingApproval")),"deleted":bool(u.get("deleted")),"frozen":bool(u.get("frozen")),"flags":flags,**{key:v for key,v in x.items() if key!="sentTo"},"topDestinations":destinations})
+    return {"counts":counts,"alerts":alerts,"recentCount":len(recent),"pendingCount":sum(bool(u.get("pendingApproval")) and not u.get("deleted") for u in s["users"].values()),"rows":rows,"periodDays":7,"checkedAt":current.isoformat()}
+
 def review_accounts(s):
     # Heuristic alerts, never automatic accusations or penalties.
     users=s["users"]
@@ -1466,6 +1513,7 @@ def view(s,id):
     "tasks":task_view(s,id,admin),
     "adminFeedback":feedback_view(s) if admin else [],
     "adminReview":review_accounts(s) if admin else [],
+    "adminRegistrationWatch":registration_watch(s) if admin else None,
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1557,6 +1605,21 @@ def state():
     except Exception:
         app.logger.exception("state")
         return jsonify(error="データベースに接続できません。"),503
+    finally:
+        if conn: conn.close()
+@app.get("/api/admin/registration-watch")
+def admin_registration_watch():
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        require(id in s["users"],"ログインしてください。")
+        require(usable(s,id)["role"]=="admin","管理者権限が必要です。")
+        return registration_watch(s)
+    except Invalid as e: return jsonify(error=str(e)),403
+    except Exception:
+        app.logger.exception("registration_watch")
+        return jsonify(error="登録状況を取得できません。"),503
     finally:
         if conn: conn.close()
 @app.get("/api/chat/inbox")
