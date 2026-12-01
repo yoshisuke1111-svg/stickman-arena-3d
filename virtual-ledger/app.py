@@ -90,6 +90,10 @@ def delete_account(s,actor,target,reason):
         if c["owner"]==target:
             c["owner"]=c["members"][0] if c["members"] else None
             if c["owner"] is None: c["closed"]=True
+    u["trainingConsent"]=False
+    for chat in chat_rooms(s).values():
+        for m in chat["messages"]:
+            if m["sender"]==target: m.pop("trainingOK",None)
     u["deleted"]=True
     u["deletedAt"]=now()
     u["frozen"]=True
@@ -952,7 +956,7 @@ def chat_messages(s,id,code):
     require(admin or (not r["closed"] and chat_allowed(r,id)),"チャット部屋に参加してください。")
     messages=[]
     for m in r["messages"][-200:]:
-        item={k:v for k,v in m.items() if k!="text" or not m.get("removed")}
+        item={k:v for k,v in m.items() if k!="trainingOK" and (k!="text" or not m.get("removed"))}
         if m.get("removed"): item["text"]="（削除されたメッセージ）"
         messages.append(item)
     return {"room":chat_summary(r,id),"messages":messages,"members":[k for k in r["members"] if k in s["users"] and not s["users"][k].get("deleted")] if admin else [],"roster":roster(s) if admin else []}
@@ -973,7 +977,7 @@ def chat_action(s,id,a,d,admin,memo):
             code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
             if code not in rooms: break
         stamp=now()
-        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[{"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":first.strip(),"at":stamp,"removed":False}],"closed":False,"created":stamp,"last":stamp}
+        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[{"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":first.strip(),"at":stamp,"removed":False,"trainingOK":bool(public and member(s,id).get("trainingConsent",False))}],"closed":False,"created":stamp,"last":stamp}
         if not public: rooms[code]["keyHash"]=generate_password_hash(key.strip())
         ev(s,id,"chat_create",[id],"チャット部屋作成: "+title.strip(),chat=code)
         return {"chatCode":code}
@@ -1023,7 +1027,7 @@ def chat_action(s,id,a,d,admin,memo):
         recent=member(s,id).get("lastChat",0)
         require(time.time()-recent>=0.6,"連続送信は少し間隔を空けてください。")
         member(s,id)["lastChat"]=time.time()
-        r["messages"].append({"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":text,"at":now(),"removed":False})
+        r["messages"].append({"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":text,"at":now(),"removed":False,"trainingOK":bool(r["public"] and not r.get("keyHash") and member(s,id).get("trainingConsent",False))})
         r["messages"]=r["messages"][-200:]
         r["last"]=now()
     else:
@@ -1045,7 +1049,7 @@ def view(s,id):
             if id in r["people"]: related.update(r["people"]); related.add(r["actor"])
         for l in s["loans"].values():
             if id in (l["lender"],l["borrower"]): related.update((l["lender"],l["borrower"]))
-    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False))},"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1080,6 +1084,37 @@ def gm_page():
     except Exception:
         app.logger.exception("gm_page")
         return jsonify(error="取得に失敗しました。"),503
+    finally:
+        if conn: conn.close()
+@app.get("/api/admin/training-export")
+def training_export():
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        require(isinstance(id,str) and id in s["users"] and usable(s,id)["role"]=="admin","管理者権限が必要です。")
+        # Export only opt-in public messages, grouped into consecutive eligible blocks.
+        # No account identifiers, room names, timestamps or keys are included.
+        blocks=[]
+        for r in chat_rooms(s).values():
+            if not r["public"] or r.get("keyHash") or r["closed"]: continue
+            block=[]; speakers={}
+            for m in r["messages"]:
+                u=s["users"].get(m["sender"],{})
+                if not m.get("trainingOK") or not u.get("trainingConsent") or u.get("deleted") or m.get("removed") or not m.get("text"):
+                    if block: blocks.append({"messages":block})
+                    block=[]; speakers={}
+                    continue
+                k=m["sender"]
+                if k not in speakers: speakers[k]="speaker_"+str(len(speakers)+1)
+                block.append({"speaker":speakers[k],"text":m["text"]})
+            if block: blocks.append({"messages":block})
+        body="".join(json.dumps(b,ensure_ascii=False)+"\n" for b in blocks)
+        return make_response(body,200,{"Content-Type":"application/x-ndjson; charset=utf-8","Content-Disposition":'attachment; filename="consented-public-chat.jsonl"'})
+    except Invalid as e: return jsonify(error=str(e)),403
+    except Exception:
+        app.logger.exception("training_export")
+        return jsonify(error="書き出しに失敗しました。"),503
     finally:
         if conn: conn.close()
 @app.get("/health")
@@ -1292,6 +1327,14 @@ def action():
             return {"ok":True,**extra}
         elif isinstance(a,str) and a.startswith("room_"):
             room_action(s,id,a,d,admin,memo)
+        elif a=="training_consent":
+            allowed=d.get("allowed")
+            require(type(allowed) is bool,"設定値が正しくありません。")
+            me["trainingConsent"]=allowed
+            if not allowed:
+                for chat in chat_rooms(s).values():
+                    for m in chat["messages"]:
+                        if m["sender"]==id: m.pop("trainingOK",None)
         elif a=="password":
             pw=d.get("newPassword"); old=d.get("password")
             require(isinstance(old,str) and len(old)<=128 and check_password_hash(me["password"],old),"現在のパスワードが違います。")
