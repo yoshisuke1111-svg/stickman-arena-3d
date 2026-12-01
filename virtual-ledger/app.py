@@ -104,6 +104,32 @@ def task_cleanup(s,actor,target,force):
                 t.update(status="open",worker=None,submission="",reason="担当者アカウント削除")
                 ev(s,actor,"task_update",[t["owner"],target],"担当者削除により再募集: "+t["title"],taskId=t["id"])
 
+def feedback_action(s,id,a,d,admin):
+    store=s.setdefault("feedback",{})
+    if a=="feedback_submit":
+        body=task_text(d.get("body"),1500,"改善案")
+        u=member(s,id)
+        require(time.time()-u.get("lastFeedback",0)>=15,"改善案の連続送信は15秒以上空けてください。")
+        require(len(store)<2000,"改善案の保存上限です。管理者にお問い合わせください。")
+        key=uid()
+        store[key]={"id":key,"sender":id,"body":body,"at":now(),"read":False}
+        u["lastFeedback"]=time.time()
+        return
+    require(admin,"管理者権限が必要です。")
+    key=d.get("feedback")
+    require(isinstance(key,str) and key in store,"改善案が見つかりません。")
+    if a=="feedback_read":
+        read=d.get("read")
+        require(type(read) is bool,"確認状態が正しくありません。")
+        store[key]["read"]=read
+    elif a=="feedback_delete":
+        require(d.get("confirm")=="DELETE","削除を確認してください。")
+        del store[key]
+    else: raise Invalid("不明な改善案操作です。")
+
+def feedback_view(s):
+    return [{**v,"senderName":s["users"].get(v["sender"],{}).get("name","削除済み")} for v in sorted(s.get("feedback",{}).values(),key=lambda v:v["at"],reverse=True)]
+
 def task_view(s,id,admin):
     out=[]
     for t in reversed(list(tasks(s).values())):
@@ -1276,6 +1302,7 @@ def view(s,id):
             if id in (l["lender"],l["borrower"]): related.update((l["lender"],l["borrower"]))
     return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False)),"policyVersion":u.get("policyVersion","")},"policyVersion":POLICY_VERSION,"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "tasks":task_view(s,id,admin),
+    "adminFeedback":feedback_view(s) if admin else [],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1554,6 +1581,8 @@ def action():
                 elif e["kind"]=="loan": del s["loans"][l["id"]]
                 e["reversed"]=True
                 ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif isinstance(a,str) and a.startswith("feedback_"):
+            feedback_action(s,id,a,d,admin)
         elif isinstance(a,str) and a.startswith("task_"):
             task_action(s,id,a,d,admin)
         elif isinstance(a,str) and a.startswith("gm_"):
