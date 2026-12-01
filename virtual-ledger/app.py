@@ -52,7 +52,9 @@ def move(s,delta):
     for k,v in delta.items():
         u=member(s,k)
         require(not u.get("deleted"),"削除済みアカウントは決済できません。")
-        require(0<=u["balance"]+v and u["balance"]+v+payout_headroom(s,k)<=MAX,"決済条件を満たしていません。")
+        if v==0: continue
+        require(u["balance"]+v>=0,"残高が不足しています。必要な銭を確認してください。")
+        require(u["balance"]+v+payout_headroom(s,k)<=MAX,"受取後の残高と対戦中の受取予定額が上限を超えます。")
     for k,v in delta.items(): s["users"][k]["balance"]+=v
 def usable(s,id):
     u=member(s,id); require(not u.get("deleted"),"このアカウントは削除済みです。"); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
@@ -71,17 +73,24 @@ def rename_account(s,actor,target,new_name,reason):
     require(old!=new_name,"現在と異なる名前を入力してください。")
     u["name"]=new_name
     ev(s,actor,"rename",[target],old+" → "+new_name+((" / "+reason) if reason else ""),oldName=old,newName=new_name)
-def delete_account(s,actor,target,reason):
+def delete_account(s,actor,target,reason,admin_cleanup=False):
     u=member(s,target)
     require(u["role"]!="admin","管理者アカウントは削除できません。")
     require(not u.get("deleted"),"このアカウントは削除済みです。")
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
-    require(u["balance"]==0,"残高を0銭にしてから削除してください。")
     r=room_of(s,target)
+    if not admin_cleanup:
+        require(u["balance"]==0,"残高を0銭にしてから削除してください。")
+        require(not r or r["phase"]!="playing","対戦が終了してから削除してください。")
     if r:
-        require(r["phase"]!="playing","対戦が終了してから削除してください。")
+        if r["phase"]=="playing":
+            room_refund(s,r,actor,"管理者によるアカウント削除に伴う中止")
         room_leave(s,r,target)
+    if admin_cleanup and u["balance"]!=0:
+        old=u["balance"]
+        move(s,{target:-old})
+        ev(s,actor,"account_balance_clear",[target],"管理者によるアカウント削除に伴う仮想残高の消去 / "+reason,delta={target:-old})
     for r in s["requests"].values():
         if target in r["people"] and r["status"]=="pending":
             r["status"]="cancelled"
@@ -525,7 +534,8 @@ def room_leave(s,r,id):
         del s["rooms"][r["code"]]
     else:
         if r["host"]==id: r["host"]=r["players"][0]
-        if r["phase"]=="finished": r["phase"]="lobby"; r.pop("result",None)
+        if r["phase"]=="finished": room_reset(r)
+        r.get("gmRoles",{}).pop(id,None)
 def practice_poker(r):
     return r["game"]=="poker" and (r.get("pokerMode")=="practice" or r["phase"]=="lobby")
 def poker_rules(r):
@@ -766,7 +776,7 @@ def room_finish(s,r,actor):
     payout={k:0 for k in people}
     for i,k in enumerate(winners): payout[k]=share+int(i<rem)
     r["phase"]="finished"; r["deadline"]=0
-    move(s,payout)
+    if stake: move(s,payout)
     outcomes={k:("draw" if len(winners)>1 else "win") if k in winners else "loss" for k in people}
     rows=[]
     for k in people:
@@ -840,7 +850,8 @@ def room_action(s,id,a,d,admin,memo):
         require(phase=="lobby","待機中のみ準備できます。")
         require(type(d.get("ready")) is bool,"準備状態が正しくありません。")
         if d["ready"]:
-            require(s["users"][id]["balance"]>=(0 if r["game"]=="poker" else r["stake"]),"掛け金に必要な仮想残高が不足しています。")
+            stake=r["stake"] if r["game"]=="dice" else 0
+            if stake: require(s["users"][id]["balance"]>=stake,"掛け金に必要な仮想残高が不足しています。掛け金を下げるか残高を確認してください。")
             if id not in r["ready"]: r["ready"].append(id)
         elif id in r["ready"]: r["ready"].remove(id)
         return
@@ -851,13 +862,16 @@ def room_action(s,id,a,d,admin,memo):
     if a=="room_start":
         require(r["host"]==id and phase=="lobby","部屋主のみ開始できます。")
         people=list(r["players"])
-        if r["game"]=="poker": r["stake"]=0; r["rules"]=poker_rules(r)
+        if r["game"]!="dice": r["stake"]=0
+        if r["game"]=="poker": r["rules"]=poker_rules(r)
         if r["game"]=="shogi": r["rules"]={"duelScore":0,"turnSeconds":120}|r.get("rules",{})
         stake=r["stake"]
         require(len(people)>=advanced_min(r["game"]) and set(r["ready"])==set(people),"必要人数以上で全員の準備が必要です。")
         for k in people:
             u=usable(s,k)
-            require(u["balance"]>=stake and u["balance"]-stake+stake*len(people)<=MAX,"決済条件を満たしていない参加者がいます。")
+            if stake:
+                require(u["balance"]>=stake,u["name"]+" の残高が掛け金に足りません。掛け金を下げてください。")
+                require(u["balance"]-stake+stake*len(people)<=MAX,u["name"]+" の最大受取額が残高上限を超えます。掛け金を下げてください。")
         delta={k:-stake for k in people}
         if stake: move(s,delta)
         r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
@@ -1303,7 +1317,7 @@ def action():
                 rename_account(s,id,target,d.get("name"),memo)
             else:
                 require(d.get("confirm")=="DELETE","削除を確認してください。")
-                delete_account(s,id,target,memo or "本人による削除")
+                delete_account(s,id,target,memo or "本人による削除",admin_cleanup=(a=="delete_user" and admin and d.get("cleanup") is True))
                 if target==id: session.clear()
         elif a in ("adjust","freeze","reverse"):
             require(admin,"管理者権限が必要です。"); require(memo,"理由を入力してください。")
