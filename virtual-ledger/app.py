@@ -71,7 +71,7 @@ def task_headroom(s,id):
     for t in s.get("tasks",{}).values():
         if t["official"]:
             if t["submissions"].get(id,{}).get("status")=="submitted": total+=t["reward"]
-        elif t["status"] in TASK_ACTIVE:
+        elif not peer_answers_task(t) and t["status"] in TASK_ACTIVE:
             if t["owner"]==id: total+=t["reward"]
             if t.get("worker")==id: total+=t["reward"]
     return total
@@ -98,6 +98,17 @@ def task_cleanup(s,actor,target,force):
             if sub and sub["status"]=="submitted":
                 if not force: raise Invalid("確認待ちの公式課題を取り下げてから削除してください。")
                 sub.update(status="rejected",reason="アカウント削除")
+        elif peer_answers_task(t):
+            sub=t["submissions"].get(target)
+            if sub and sub["status"]=="submitted":
+                require(force,"確認待ちの回答を取り下げてから削除してください。")
+                sub.update(status="rejected",reason="回答者アカウント削除")
+            if t["owner"]==target and (t["status"]=="open" or any(v["status"]=="submitted" for v in t["submissions"].values())):
+                require(force,"募集中・確認待ちの依頼を終了してから削除してください。")
+                t.update(status="cancelled",reason="依頼主アカウント削除")
+                for v in t["submissions"].values():
+                    if v["status"]=="submitted": v.update(status="rejected",reason="依頼主アカウント削除")
+                ev(s,actor,"task_update",[target,*t["submissions"]],"依頼主削除により募集終了: "+t["title"],taskId=t["id"])
         elif t["status"] in TASK_ACTIVE:
             if t["owner"]==target:
                 require(force,"募集中・進行中の依頼を終了してから削除してください。")
@@ -135,7 +146,7 @@ def feedback_view(s):
 
 def task_view(s,id,admin):
     out=[]
-    for t in reversed(list(tasks(s).values())):
+    for t in sorted(tasks(s).values(),key=lambda t:t["at"],reverse=True):
         official=t["official"]
         if official:
             own=t["submissions"].get(id)
@@ -143,6 +154,14 @@ def task_view(s,id,admin):
             item={k:t[k] for k in ("id","title","body","reward","official","status","at")}
             item["mine"]=own
             if admin: item["submissions"]=[{"user":k,"name":member(s,k)["name"],**v} for k,v in t["submissions"].items()]
+        elif peer_answers_task(t):
+            own=t["submissions"].get(id)
+            mine_owner=id==t["owner"]
+            if not admin and not mine_owner and not own and t["status"]!="open": continue
+            item={k:t[k] for k in ("id","title","body","reward","official","status","at","owner")}
+            item.update(peerMode="answers",ownerName=member(s,t["owner"])["name"],mineOwner=mine_owner,mineWorker=bool(own),mine=own,responseCount=sum(v["status"] in ("submitted","approved") for v in t["submissions"].values()),reason=t.get("reason",""))
+            if admin or mine_owner:
+                item["submissions"]=[{"user":k,"name":member(s,k)["name"],"deleted":bool(member(s,k).get("deleted")),**v} for k,v in sorted(t["submissions"].items(),key=lambda p:p[1]["at"])]
         else:
             involved=id in (t["owner"],t.get("worker"))
             if not admin and not involved and t["status"]!="open": continue
@@ -158,6 +177,60 @@ def task_view(s,id,admin):
         out.append(item)
     return out
 
+def peer_answers_task(t):
+    return not t["official"] and t.get("peerMode")=="answers"
+
+def peer_answer_action(s,id,a,d,t,admin):
+    owner=t["owner"]; key=t["id"]; reward=t["reward"]
+    submissions=t["submissions"]
+    reason=clean(d.get("reason"),300)
+    if a=="task_submit":
+        require(id!=owner and t["status"]=="open","回答できる依頼ではありません。")
+        usable(s,owner)
+        old=submissions.get(id,{})
+        require(old.get("status") not in ("submitted","approved"),"回答は確認待ち、または報酬受取済みです。")
+        require(len(submissions)<500 or id in submissions,"回答人数の上限に達しました。")
+        require(old.get("attempts",0)<20,"再提出回数の上限に達しました。")
+        answer=task_text(d.get("answer"),3000,"回答")
+        submissions[id]={"answer":answer,"status":"submitted","at":now(),"attempts":old.get("attempts",0)+1}
+        ev(s,id,"task_update",[id,owner],"依頼への回答: "+t["title"],taskId=key)
+        return
+    if a=="task_withdraw":
+        sub=submissions.get(id)
+        require(sub and sub["status"]=="submitted","取り下げられる回答がありません。")
+        sub.update(status="rejected",reason="本人による取り下げ")
+        ev(s,id,"task_update",[id,owner],"回答の取り下げ: "+t["title"],taskId=key)
+        return
+    if a=="task_close":
+        require((id==owner or admin) and t["status"]=="open","募集を終了できません。")
+        t["status"]="closed"
+        ev(s,id,"task_update",[owner],"依頼の募集終了: "+t["title"],taskId=key)
+        return
+    if a=="task_cancel":
+        require((id==owner or admin) and t["status"] in ("open","closed"),"この依頼を取り消す権限がありません。")
+        require(reason,"取消理由を入力してください。")
+        t.update(status="cancelled",reason=reason)
+        for sub in submissions.values():
+            if sub["status"]=="submitted": sub.update(status="rejected",reason="依頼取消: "+reason)
+        ev(s,id,"task_update",[owner,*submissions],"依頼取消: "+t["title"]+" / "+reason,taskId=key)
+        return
+    require(a in ("task_approve","task_return") and id==owner and t["status"] in ("open","closed"),"回答の採用・支払いは依頼主のみ可能です。")
+    who=d.get("user")
+    require(isinstance(who,str) and who!=owner,"回答者を確認してください。")
+    sub=submissions.get(who)
+    require(sub and sub["status"]=="submitted","この回答は確認済みです。")
+    if a=="task_return":
+        require(reason,"差し戻し理由を入力してください。")
+        sub.update(status="rejected",reason=reason)
+        ev(s,id,"task_update",[owner,who],"回答差し戻し: "+t["title"]+" / "+reason,taskId=key)
+        return
+    usable(s,who)
+    require(s["users"][owner]["balance"]>=reward,"報酬の支払いに必要な残高が不足しています。残高を回復してから採用してください。")
+    delta={owner:-reward,who:reward}
+    move(s,delta)
+    sub.update(status="approved",reason=reason,paidAt=now(),amount=reward)
+    ev(s,id,"task_reward",[owner,who],"回答採用・依頼報酬: "+t["title"],delta=delta,taskId=key)
+
 def task_action(s,id,a,d,admin):
     store=tasks(s)
     if a=="task_create":
@@ -169,9 +242,10 @@ def task_action(s,id,a,d,admin):
         require(len(store)<1000,"依頼・課題の保存上限に達しました。")
         require(sum(t["official"]==official and t["owner"]==id and t["status"] in TASK_ACTIVE for t in store.values())<(100 if official else 10),"公開中の課題・依頼の上限に達しました。")
         key=uid()
-        if not official: move(s,{id:-reward})
+        if not official: require(s["users"][id]["balance"]>=0,"マイナス残高では報酬付き依頼を募集できません。")
         store[key]={"id":key,"official":official,"owner":id,"title":title,"body":body,"reward":reward,"status":"open","at":now(),"submissions":{},"worker":None,"submission":"","reason":""}
-        ev(s,id,"task_create" if official else "task_escrow",[id],("公式課題: " if official else "依頼募集・報酬確保: ")+title,taskId=key,**({} if official else {"delta":{id:-reward}}))
+        if not official: store[key]["peerMode"]="answers"
+        ev(s,id,"task_create",[id],("公式課題: " if official else "回答募集（採用時支払い）: ")+title,taskId=key)
         return
     key=d.get("task")
     require(isinstance(key,str) and key in store,"課題・依頼が見つかりません。")
@@ -214,6 +288,9 @@ def task_action(s,id,a,d,admin):
             require(reason,"差し戻し理由を入力してください。")
             sub.update(status="rejected",reason=reason)
             ev(s,id,"task_update",[who,owner],"公式課題差し戻し: "+t["title"]+" / "+reason,taskId=key)
+        return
+    if peer_answers_task(t):
+        peer_answer_action(s,id,a,d,t,admin)
         return
     worker=t.get("worker")
     if a=="task_claim":
@@ -269,7 +346,7 @@ def delete_account(s,actor,target,reason,admin_cleanup=False):
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
     require(u["balance"]>=0,"マイナス残高を解消してから削除してください。")
-    require(not outgoing_locked(s,target),"精算前の対戦を終了してから削除してください。")
+    require(admin_cleanup or not outgoing_locked(s,target),"精算前の対戦を終了してから削除してください。")
     task_cleanup(s,actor,target,admin_cleanup)
     r=room_of(s,target)
     if not admin_cleanup:
@@ -1793,8 +1870,17 @@ def action():
         elif a in ("adjust","freeze","reverse"):
             require(admin,"管理者権限が必要です。"); require(memo,"理由を入力してください。")
             if a=="adjust":
-                k=d.get("to"); member(s,k); amt=integer(d.get("amount"),-MAX,MAX); require(amt!=0)
-                move(s,{k:amt}); ev(s,id,"adjust",[k],memo,delta={k:amt})
+                k=d.get("to"); u=member(s,k)
+                require(not u.get("deleted"),"削除済みアカウントは調整できません。")
+                mode=d.get("mode","delta")
+                require(mode in ("delta","set"),"残高調整方式が正しくありません。")
+                amount=integer(d.get("amount"),-MAX,MAX)
+                old=u["balance"]
+                amt=amount-old if mode=="set" else amount
+                require(amt!=0,"残高が変わりません。")
+                require(amt>=0 or not outgoing_locked(s,k),"精算前の対戦を終了・中止してから残高を減らしてください。")
+                move(s,{k:amt},allow_debt=True)
+                ev(s,id,"adjust",[k],memo,delta={k:amt},before=old,after=u["balance"])
             elif a=="freeze":
                 k=d.get("to"); u=member(s,k); require(not u.get("deleted"),"削除済みアカウントは復帰できません。"); require(u["role"]!="admin","管理者は停止できません。"); u["frozen"]=not u["frozen"]
                 ev(s,id,"freeze",[k],("停止: " if u["frozen"] else "解除: ")+memo)
@@ -1807,7 +1893,11 @@ def action():
                 if e["kind"]=="repay":
                     l=s["loans"].get(e["loanId"]); require(l and l["remaining"]+e["amount"]<=l["total"])
                 require(not any(member(s,k).get("deleted") for k in e["people"]),"削除済みアカウントに関係する取引は訂正できません。")
-                delta={k:-v for k,v in e["delta"].items()}; move(s,delta)
+                delta={k:-v for k,v in e["delta"].items()}
+                if e["kind"]=="adjust":
+                    require(all(v>=0 or not outgoing_locked(s,k) for k,v in delta.items()),"精算前の対戦を終了・中止してから訂正してください。")
+                    move(s,delta,allow_debt=True)
+                else: move(s,delta)
                 if e["kind"]=="match":
                     for k,v in e["results"].items(): s["users"][k][v]-=1
                 elif e["kind"]=="repay": l["remaining"]+=e["amount"]
