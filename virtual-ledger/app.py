@@ -132,7 +132,7 @@ def payout_headroom(s,id):
     r=room_of(s,id)
     return r["stake"]*len(r["players"]) if r and r["phase"]=="playing" else 0
 def room_summary(r):
-    return {k:r[k] for k in ["code","game","title","host","players","ready","phase","capacity","stake","round","roundId","deadline"]}|{"pot":r["stake"]*len(r["players"]),"done":list(r.get("done",[])),"forfeit":list(r.get("forfeit",[]))}
+    return {k:r[k] for k in ["code","game","title","host","players","ready","phase","capacity","stake","round","roundId","deadline"]}|{"pot":r["stake"]*len(r["players"]),"done":list(r.get("done",[])),"forfeit":list(r.get("forfeit",[])),"rules":r.get("rules",{}),"step":r.get("step",0)}
 def room_view(s,id):
     r=room_of(s,id)
     if not r: return None
@@ -142,10 +142,200 @@ def room_view(s,id):
         out["ownRolls"]=r.get("rolls",{}).get(id)
         if r["game"]=="ttt": out.update(board=r["board"],turn=r["turn"])
         if r["game"]=="rps": out["ownChoice"]=r.get("choices",{}).get(id)
+        if r["game"]=="daifugo":
+            out.update(turn=r["turn"],pile=r["pile"],ranking=r["ranking"],passed=r["passed"],reversedOrder=r["reversedOrder"],counts={k:len(v) for k,v in r["hands"].items()})
+        if r["game"]=="wolf":
+            role=r["roles"][id]
+            out.update(role=role,alive=r["alive"],wolfPhase=r["wolfPhase"],day=r["day"],lastNote=r["lastNote"],wolfChat=r["wolfChat"],voted=id in r["votes"] or id in r["seerVotes"],visions=r["visions"].get(id,[]),wolfTeam=[k for k,v in r["roles"].items() if v=="wolf"] if role=="wolf" else [])
     if r["phase"]=="finished":
         out["result"]=r.get("result")
     return out
-GAME_NAMES={"poker":"5枚ドローポーカー","dice":"チンチロ","rps":"じゃんけん","ttt":"三目並べ"}
+GAME_NAMES={"poker":"5枚ドローポーカー","dice":"チンチロ","rps":"じゃんけん","ttt":"三目並べ","daifugo":"大富豪","wolf":"人狼"}
+def advanced_game(r):
+    return r["game"] in ("daifugo","wolf")
+def advanced_min(game):
+    return 4 if game=="wolf" else 3 if game=="daifugo" else 2
+def advanced_config(d,game):
+    if game=="daifugo":
+        scores=d.get("rankScores",[30,10,0,-10,-20,-30])
+        require(isinstance(scores,list) and len(scores)==6,"順位別スコアを6個入力してください。")
+        scores=[integer(v,-100000,100000) for v in scores]
+        require(all(scores[i]>=scores[i+1] for i in range(5)),"順位別スコアは上位から降順にしてください。")
+        return {"rankScores":scores}
+    if game=="wolf":
+        return {"winScore":integer(d.get("winScore",20),0,100000),"lossScore":integer(d.get("lossScore",10),0,100000)}
+    return {}
+def rank_card(c):
+    return (c%13-1)%13
+def next_player(r,after,candidates):
+    order=r["players"]
+    for i in range(1,len(order)+1):
+        k=order[(order.index(after)+i)%len(order)]
+        if k in candidates: return k
+    return None
+def advanced_finish(s,r,actor,ranking=None,team=None):
+    people=list(r["players"]); rows=[]; outcomes={}
+    r["phase"]="finished"; r["deadline"]=0; r["done"]=people; r["ready"]=[]
+    if ranking is not None:
+        for i,k in enumerate(ranking):
+            score=r["rules"]["rankScores"][i]
+            outcome="win" if i==0 else "loss"
+            rows.append({"id":k,"outcome":outcome,"place":i+1,"score":score,"forfeit":k in r.get("forfeit",[])})
+            outcomes[k]=outcome
+        winners=ranking[:1]
+    else:
+        winners=[k for k in people if ("wolf" if r["roles"][k]=="wolf" else "village")==team and k not in r["forfeit"]]
+        for k in people:
+            won=k in winners
+            outcome="win" if won else "loss"
+            rows.append({"id":k,"outcome":outcome,"role":r["roles"][k],"score":r["rules"]["winScore"] if won else -r["rules"]["lossScore"],"forfeit":k in r["forfeit"]})
+            outcomes[k]=outcome
+    for row in rows:
+        u=s["users"][row["id"]]; stats=u.setdefault("roomStats",{}).setdefault(r["game"],{"win":0,"loss":0,"draw":0})
+        stats[row["outcome"]]+=1
+        u[row["outcome"]]+=1
+    r["result"]={"cancelled":False,"winners":winners,"rows":rows,"scoresOnly":True,"team":team}
+    ev(s,actor,"room_result",people,room_label(r)+" / 対戦終了（対戦内スコア）",results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"])
+def adv_step(r,seconds):
+    r["step"]=r.get("step",0)+1
+    r["deadline"]=int(time.time())+seconds
+def daifugo_remaining(r):
+    return [k for k in r["players"] if k not in r["ranking"] and k not in r["forfeit"]]
+def daifugo_advance(s,r,actor):
+    live=daifugo_remaining(r)
+    if len(live)<=1:
+        advanced_finish(s,r,actor,ranking=r["ranking"]+live+list(reversed(r["forfeit"])))
+        return
+    eligible=[k for k in live if k not in r["passed"] and k!=r.get("lastPlayer")]
+    if not eligible:
+        lead=r.get("lastPlayer")
+        r["pile"]=[]; r["passed"]=[]; r["lastPlayer"]=None
+        r["turn"]=lead if lead in live else next_player(r,lead or actor,live)
+    else:
+        r["turn"]=next_player(r,actor,eligible)
+    adv_step(r,90)
+def daifugo_action(s,r,id,a,d):
+    require(r["turn"]==id,"あなたの手番ではありません。")
+    if a=="room_df_pass":
+        require(bool(r["pile"]),"場が空のときはパスできません。")
+        r["passed"].append(id)
+    elif a=="room_df_play":
+        cards=d.get("cards")
+        require(isinstance(cards,list) and 1<=len(cards)<=4 and all(type(c) is int and c in r["hands"][id] for c in cards) and len(set(cards))==len(cards),"手札を選択してください。")
+        rank=rank_card(cards[0])
+        require(all(rank_card(c)==rank for c in cards),"同じ数字のカードを出してください。")
+        if r["pile"]:
+            previous=rank_card(r["pile"][0])
+            require(len(cards)==len(r["pile"]) and (rank<previous if r["reversedOrder"] else rank>previous),"場より強い同じ枚数のカードを出してください。")
+        r["hands"][id]=[c for c in r["hands"][id] if c not in cards]
+        r["pile"]=cards; r["lastPlayer"]=id
+        if len(cards)==4: r["reversedOrder"]=not r["reversedOrder"]
+        if not r["hands"][id]: r["ranking"].append(id)
+        # 8 cut clears the pile and returns lead to the player if still active.
+        if cards[0]%13+2==8:
+            live=daifugo_remaining(r)
+            r["pile"]=[]; r["passed"]=[]; r["lastPlayer"]=None
+            if len(live)<=1: advanced_finish(s,r,id,ranking=r["ranking"]+live+list(reversed(r["forfeit"]))); return
+            r["turn"]=id if id in live else next_player(r,id,live)
+            adv_step(r,90); return
+    else: raise Invalid("不明な大富豪操作です。")
+    daifugo_advance(s,r,id)
+def wolf_check(s,r,actor):
+    wolves=[k for k in r["alive"] if r["roles"][k]=="wolf"]
+    if not wolves: advanced_finish(s,r,actor,team="village"); return True
+    if len(wolves)>=len(r["alive"])-len(wolves): advanced_finish(s,r,actor,team="wolf"); return True
+    return False
+def unique_vote(votes):
+    counts=defaultdict(int)
+    for k in votes.values(): counts[k]+=1
+    if not counts: return None
+    best=max(counts.values()); tops=[k for k,v in counts.items() if v==best]
+    return tops[0] if len(tops)==1 else None
+def wolf_phase(s,r,actor):
+    if r["wolfPhase"]=="day":
+        target=unique_vote(r["votes"])
+        if target in r["alive"]: r["alive"].remove(target); r["lastNote"]={"kind":"vote","target":target}
+        else: r["lastNote"]={"kind":"tie","target":None}
+        if wolf_check(s,r,actor): return
+        r["wolfPhase"]="night"; r["votes"]={}; r["seerVotes"]={}
+        adv_step(r,45)
+    else:
+        for k,t in r["seerVotes"].items():
+            r["visions"].setdefault(k,[]).append({"target":t,"wolf":r["roles"][t]=="wolf","day":r["day"]})
+        target=unique_vote(r["votes"])
+        if target in r["alive"]: r["alive"].remove(target); r["lastNote"]={"kind":"night","target":target}
+        else: r["lastNote"]={"kind":"safe","target":None}
+        if wolf_check(s,r,actor): return
+        r["day"]+=1; r["wolfPhase"]="day"; r["votes"]={}; r["seerVotes"]={}
+        adv_step(r,120)
+def wolf_ready(r):
+    if r["wolfPhase"]=="day": return all(k in r["votes"] for k in r["alive"])
+    return all(k in r["votes"] for k in r["alive"] if r["roles"][k]=="wolf") and all(k in r["seerVotes"] for k in r["alive"] if r["roles"][k]=="seer")
+def wolf_action(s,r,id,a,d):
+    require(id in r["alive"],"脱落者は操作できません。")
+    if a=="room_wolf_chat":
+        require(r["wolfPhase"]=="day","昼のみ会話できます。")
+        msg=d.get("text")
+        require(isinstance(msg,str) and 1<=len(msg.strip())<=400,"1〜400文字の発言にしてください。")
+        u=member(s,id)
+        require(time.time()-u.get("lastWolfChat",0)>=0.7,"連続送信は少し間隔を空けてください。")
+        u["lastWolfChat"]=time.time()
+        r["wolfChat"].append({"sender":id,"text":msg.strip(),"at":now()})
+        r["wolfChat"]=r["wolfChat"][-100:]
+        return
+    target=d.get("target")
+    require(isinstance(target,str) and target in r["alive"] and target!=id,"生存中の相手を選んでください。")
+    if a=="room_wolf_vote":
+        require(r["wolfPhase"]=="day" and id not in r["votes"],"昼の投票は1回です。")
+        r["votes"][id]=target
+    elif a=="room_wolf_attack":
+        require(r["wolfPhase"]=="night" and r["roles"][id]=="wolf" and r["roles"][target]!="wolf" and id not in r["votes"],"襲撃できません。")
+        r["votes"][id]=target
+    elif a=="room_wolf_see":
+        require(r["wolfPhase"]=="night" and r["roles"][id]=="seer" and id not in r["seerVotes"],"占いは1回です。")
+        r["seerVotes"][id]=target
+    else: raise Invalid("不明な人狼操作です。")
+    if wolf_ready(r): wolf_phase(s,r,id)
+def advanced_start(r,people):
+    r["step"]=0
+    if r["game"]=="daifugo":
+        deck=list(range(52)); RNG.shuffle(deck)
+        r["hands"]={k:sorted(deck[i::len(people)],key=lambda c:(rank_card(c),c//13)) for i,k in enumerate(people)}
+        r["ranking"]=[]; r["pile"]=[]; r["passed"]=[]; r["lastPlayer"]=None; r["reversedOrder"]=False
+        r["turn"]=next(k for k in people if 40 in r["hands"][k])
+        adv_step(r,90)
+    else:
+        shuffled=people[:]; RNG.shuffle(shuffled)
+        n=2 if len(people)>=6 else 1
+        r["roles"]={k:("wolf" if i<n else "seer" if i==n else "villager") for i,k in enumerate(shuffled)}
+        r["alive"]=people[:]; r["wolfPhase"]="day"; r["day"]=1; r["votes"]={}; r["seerVotes"]={}; r["visions"]={}; r["wolfChat"]=[]; r["lastNote"]=None
+        adv_step(r,120)
+def advanced_action(s,r,id,a,d):
+    require(d.get("step")==r.get("step"),"進行状況が変わりました。更新してください。")
+    if a=="room_timeout":
+        require(time.time()>=r["deadline"],"まだ制限時間内です。")
+        if r["game"]=="wolf": wolf_phase(s,r,id)
+        else: room_refund(s,r,id,"大富豪・時間切れ（対戦中止）")
+        return
+    require(time.time()<r["deadline"],"時間切れです。")
+    if a=="room_forfeit":
+        require(id not in r["forfeit"],"すでに棄権しています。")
+        if r["game"]=="daifugo":
+            require(id in daifugo_remaining(r),"すでに順位が確定しています。")
+            r["forfeit"].append(id)
+            live=daifugo_remaining(r)
+            if len(live)<=1: advanced_finish(s,r,id,ranking=r["ranking"]+live+list(reversed(r["forfeit"])))
+            elif r["turn"]==id: daifugo_advance(s,r,id)
+        else:
+            require(id in r["alive"],"すでに脱落しています。")
+            r["forfeit"].append(id); r["alive"].remove(id)
+            r["votes"].pop(id,None); r["seerVotes"].pop(id,None)
+            r["votes"]={k:t for k,t in r["votes"].items() if t in r["alive"]}
+            r["seerVotes"]={k:t for k,t in r["seerVotes"].items() if t in r["alive"]}
+            if not wolf_check(s,r,id) and wolf_ready(r): wolf_phase(s,r,id)
+        return
+    if r["game"]=="daifugo": daifugo_action(s,r,id,a,d)
+    else: wolf_action(s,r,id,a,d)
 def room_label(r):
     return GAME_NAMES[r["game"]]
 def mini_game(r):
@@ -164,7 +354,7 @@ def room_leave(s,r,id):
         if r["host"]==id: r["host"]=r["players"][0]
         if r["phase"]=="finished": r["phase"]="lobby"; r.pop("result",None)
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -226,8 +416,8 @@ def room_finish(s,r,actor):
 def room_config(d):
     game=d.get("game")
     require(game in GAME_NAMES,"ゲームを選択してください。")
-    mini=game in ("rps","ttt")
-    capacity=integer(d.get("capacity"),2,2 if mini else 6)
+    mini=game in ("rps","ttt","daifugo","wolf")
+    capacity=integer(d.get("capacity"),advanced_min(game),8 if game=="wolf" else 2 if game in ("rps","ttt") else 6)
     stake=integer(d.get("stake"),0,0 if mini else 10**9)
     title=clean(d.get("title"),30) or GAME_NAMES[game]+"部屋"
     return game,capacity,stake,title
@@ -241,7 +431,7 @@ def room_action(s,id,a,d,admin,memo):
         while True:
             code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
             if code not in rooms: break
-        rooms[code]={"code":code,"game":game,"capacity":cap,"stake":stake,"title":title,"host":id,"players":[id],"ready":[],"phase":"lobby","round":0,"roundId":"","deadline":0}
+        rooms[code]={"code":code,"game":game,"capacity":cap,"stake":stake,"title":title,"host":id,"players":[id],"ready":[],"phase":"lobby","round":0,"roundId":"","deadline":0,"rules":advanced_config(d,game)}
         ev(s,id,"room_create",[id],room_label(rooms[code])+" / 部屋作成",room=code)
         return
     if a=="room_join":
@@ -271,7 +461,7 @@ def room_action(s,id,a,d,admin,memo):
         game,cap,stake,title=room_config(d)
         require(game==r["game"],"ゲームの種類は変更できません。")
         require(cap>=len(r["players"]),"定員は現在の人数以上にしてください。")
-        r.update({"capacity":cap,"stake":stake,"title":title,"ready":[]})
+        r.update({"capacity":cap,"stake":stake,"title":title,"ready":[],"rules":advanced_config(d,game)})
         ev(s,id,"room_settings",r["players"],"部屋設定変更",room=r["code"])
         return
     if a=="room_ready":
@@ -289,7 +479,7 @@ def room_action(s,id,a,d,admin,memo):
     if a=="room_start":
         require(r["host"]==id and phase=="lobby","部屋主のみ開始できます。")
         people=list(r["players"]); stake=r["stake"]
-        require(len(people)>=2 and set(r["ready"])==set(people),"2人以上で全員の準備が必要です。")
+        require(len(people)>=advanced_min(r["game"]) and set(r["ready"])==set(people),"必要人数以上で全員の準備が必要です。")
         for k in people:
             u=usable(s,k)
             require(u["balance"]>=stake and u["balance"]-stake+stake*len(people)<=MAX,"決済条件を満たしていない参加者がいます。")
@@ -297,7 +487,9 @@ def room_action(s,id,a,d,admin,memo):
         move(s,delta)
         r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
         r.pop("result",None)
-        if r["game"]=="poker":
+        if advanced_game(r):
+            advanced_start(r,people)
+        elif r["game"]=="poker":
             deck=list(range(52)); RNG.shuffle(deck)
             r["hands"]={k:[deck.pop() for _ in range(5)] for k in people}; r["deck"]=deck
         elif r["game"]=="dice":
@@ -307,9 +499,12 @@ def room_action(s,id,a,d,admin,memo):
         else:
             r["board"]=[None]*9
             r["turn"]=people[(r["round"]-1)%2]
-        ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
+        if advanced_game(r): ev(s,id,"room_start",people,room_label(r)+" / 対戦開始（対戦内スコア）",room=r["code"],roundId=r["roundId"])
+        else: ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
         return
     require(phase=="playing" and d.get("roundId")==r["roundId"],"対戦が終了したか、更新されています。")
+    if advanced_game(r):
+        advanced_action(s,r,id,a,d); return
     if a=="room_timeout":
         require(time.time()>=r["deadline"],"まだ制限時間内です。")
         if r["game"]=="ttt":
@@ -385,7 +580,7 @@ def chat_messages(s,id,code):
         item={k:v for k,v in m.items() if k!="text" or not m.get("removed")}
         if m.get("removed"): item["text"]="（削除されたメッセージ）"
         messages.append(item)
-    return {"room":chat_summary(r,id),"messages":messages,"members":[k for k in (r["members"] if r["code"]!="GENERAL" else list(s["users"])) if k in s["users"] and not s["users"][k].get("deleted")],"roster":roster(s)}
+    return {"room":chat_summary(r,id),"messages":messages,"members":[k for k in r["members"] if k in s["users"] and not s["users"][k].get("deleted")] if admin else [],"roster":roster(s) if admin else []}
 def chat_action(s,id,a,d,admin,memo):
     rooms=chat_rooms(s)
     if a=="chat_create":
@@ -463,14 +658,26 @@ def chat_action(s,id,a,d,admin,memo):
 def view(s,id):
     admin=s["users"][id]["role"]=="admin"
     u=s["users"][id]
-    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s),"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    related={id}
+    if admin: related.update(s["users"])
+    else:
+        r=room_of(s,id)
+        if r: related.update(r["players"])
+        for e in s["events"]:
+            if id in e["people"] and e["kind"] not in ("login","logout","register","password"):
+                related.update(e["people"]); related.add(e["actor"])
+        for r in s["requests"].values():
+            if id in r["people"]: related.update(r["people"]); related.add(r["actor"])
+        for l in s["loans"].values():
+            if id in (l["lender"],l["borrower"]): related.update((l["lender"],l["borrower"]))
+    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
     "personalEvents":[e for e in s["events"] if id in e["people"] and e["kind"] not in ("login","logout","register","password")][-500:][::-1],
     "adminLoginEvents":[e for e in s["events"] if e["kind"] in ("login","logout")][-500:][::-1] if admin else [],
     "adminUsers":[publicuser(s,k) for k in s["users"]] if admin else [],
-    "names":{k:u["name"] for k,u in s["users"].items()}}
+    "names":{k:u["name"] for k,u in s["users"].items() if k in related}}
 @app.after_request
 def headers(r):
     r.headers["Cache-Control"]="no-store"
@@ -522,7 +729,7 @@ def chat_inbox():
                     item["preview"]={"id":m["id"],"at":m["at"],"sender":m["sender"],"senderName":m["senderName"],"text":m["text"][:160]}
                 else: item["preview"]=None
             out.append(item)
-        return {"rooms":out,"roster":roster(s)}
+        return {"rooms":out}
     except Invalid as e:
         return jsonify(error=str(e)),403
     except Exception:
@@ -586,7 +793,13 @@ def action():
         memo=clean(d.get("memo"),200)
         require(a not in ("loan","match"),"新規の貸し借り・手動勝敗登録は終了しました。送金をご利用ください。")
         if a=="send":
-            to=d.get("to"); require(to!=id); usable(s,to); amt=integer(d.get("amount"),1)
+            to=d.get("to")
+            if "recipient" in d:
+                recipient=d.get("recipient")
+                require(isinstance(recipient,str) and 1<=len(recipient.strip())<=24,"送金先の名前を入力してください。")
+                to=next((k for k,u in s["users"].items() if not u.get("deleted") and not u.get("frozen") and u["name"].casefold()==recipient.strip().casefold()),None)
+            require(to!=id and to in s["users"],"送金先を確認してください。")
+            usable(s,to); amt=integer(d.get("amount"),1)
             move(s,{id:-amt,to:amt})
             ev(s,id,"send",[id,to],memo or "送金",delta={id:-amt,to:amt})
         elif a=="loan":
