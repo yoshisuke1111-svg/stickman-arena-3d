@@ -75,7 +75,7 @@ def delete_account(s,actor,target,reason):
     require(not u.get("deleted"),"このアカウントは削除済みです。")
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
-    require(u["balance"]==0,"残高を0円にしてから削除してください。")
+    require(u["balance"]==0,"残高を0円'にしてから削除してください。")
     r=room_of(s,target)
     if r:
         require(r["phase"]!="playing","対戦が終了してから削除してください。")
@@ -140,11 +140,20 @@ def room_view(s,id):
     if r["phase"]=="playing":
         out["hand"]=r.get("hands",{}).get(id)
         out["ownRolls"]=r.get("rolls",{}).get(id)
+        if r["game"]=="ttt": out.update(board=r["board"],turn=r["turn"])
+        if r["game"]=="rps": out["ownChoice"]=r.get("choices",{}).get(id)
     if r["phase"]=="finished":
         out["result"]=r.get("result")
     return out
+GAME_NAMES={"poker":"5枚ドローポーカー","dice":"チンチロ","rps":"じゃんけん","ttt":"三目並べ"}
 def room_label(r):
-    return "5枚ドローポーカー" if r["game"]=="poker" else "チンチロ"
+    return GAME_NAMES[r["game"]]
+def mini_game(r):
+    return r["game"] in ("rps","ttt")
+def ttt_winner(board):
+    for a,b,c in ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6)):
+        if board[a] and board[a]==board[b]==board[c]: return board[a]
+    return None
 def room_leave(s,r,id):
     require(r["phase"]!="playing","対戦中は退出できません。棄権してください。")
     if id in r["players"]: r["players"].remove(id)
@@ -155,7 +164,7 @@ def room_leave(s,r,id):
         if r["host"]==id: r["host"]=r["players"][0]
         if r["phase"]=="finished": r["phase"]="lobby"; r.pop("result",None)
 def room_reset(r):
-    for k in ("hands","deck","rolls","result","done","forfeit"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -176,9 +185,20 @@ def room_finish(s,r,actor):
         room_refund(s,r,actor,"全員棄権のため返金")
         return
     is_poker=r["game"]=="poker"
-    values={k:poker_rank(r["hands"][k]) if is_poker else dice_rank(r["rolls"][k][-1]) for k in active}
-    best=max(values.values())
-    winners=[k for k in active if values[k]==best]
+    values={}
+    if r["game"]=="ttt":
+        winner=ttt_winner(r["board"])
+        winners=active if len(active)==1 or not winner else [winner]
+    elif r["game"]=="rps":
+        if len(active)==1: winners=active
+        else:
+            x,y=active
+            a,b=r["choices"][x],r["choices"][y]
+            winners=active if a==b else [x if (a-b)%3==1 else y]
+    else:
+        values={k:poker_rank(r["hands"][k]) if is_poker else dice_rank(r["rolls"][k][-1]) for k in active}
+        best=max(values.values())
+        winners=[k for k in active if values[k]==best]
     people=list(r["players"]); stake=r["stake"]; pot=stake*len(people)
     share,rem=divmod(pot,len(winners))
     payout={k:0 for k in people}
@@ -192,21 +212,24 @@ def room_finish(s,r,actor):
         stats=u.setdefault("roomStats",{}).setdefault(r["game"],{"win":0,"loss":0,"draw":0})
         stats[outcomes[k]]+=1
         row={"id":k,"outcome":outcomes[k],"payout":payout[k],"net":payout[k]-stake,"forfeit":k in r["forfeit"]}
+        if r["game"]=="rps" and k in r.get("choices",{}): row["choice"]=r["choices"][k]
         if k in values:
             row["rank"]=list(values[k])
             if is_poker: row["hand"]=r["hands"][k]
             else: row["rolls"]=r["rolls"][k]
         rows.append(row)
     r["result"]={"cancelled":False,"winners":winners,"rows":rows,"pot":pot}
+    if r["game"]=="ttt": r["result"]["board"]=r["board"]
     r["ready"]=[]
     r.pop("deck",None)
     ev(s,actor,"room_result",people,room_label(r)+" / 対戦終了",delta=payout,results=outcomes,net={k:payout[k]-stake for k in people},room=r["code"],roundId=r["roundId"])
 def room_config(d):
     game=d.get("game")
-    require(game in ("poker","dice"),"ゲームを選択してください。")
-    capacity=integer(d.get("capacity"),2,6)
-    stake=integer(d.get("stake"),0,10**9)
-    title=clean(d.get("title"),30) or ("ポーカー部屋" if game=="poker" else "チンチロ部屋")
+    require(game in GAME_NAMES,"ゲームを選択してください。")
+    mini=game in ("rps","ttt")
+    capacity=integer(d.get("capacity"),2,2 if mini else 6)
+    stake=integer(d.get("stake"),0,0 if mini else 10**9)
+    title=clean(d.get("title"),30) or GAME_NAMES[game]+"部屋"
     return game,capacity,stake,title
 def room_action(s,id,a,d,admin,memo):
     rooms=s.setdefault("rooms",{})
@@ -277,22 +300,46 @@ def room_action(s,id,a,d,admin,memo):
         if r["game"]=="poker":
             deck=list(range(52)); RNG.shuffle(deck)
             r["hands"]={k:[deck.pop() for _ in range(5)] for k in people}; r["deck"]=deck
-        else:
+        elif r["game"]=="dice":
             r["rolls"]={}
+        elif r["game"]=="rps":
+            r["choices"]={}
+        else:
+            r["board"]=[None]*9
+            r["turn"]=people[(r["round"]-1)%2]
         ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
         return
     require(phase=="playing" and d.get("roundId")==r["roundId"],"対戦が終了したか、更新されています。")
     if a=="room_timeout":
         require(time.time()>=r["deadline"],"まだ制限時間内です。")
-        for k in r["players"]:
-            if k not in r["done"]:
-                r["done"].append(k); r["forfeit"].append(k)
+        if r["game"]=="ttt":
+            r["forfeit"]=[r["turn"]]; r["done"]=list(r["players"])
+        else:
+            for k in r["players"]:
+                if k not in r["done"]:
+                    r["done"].append(k); r["forfeit"].append(k)
         room_finish(s,r,id)
         return
     require(time.time()<r["deadline"],"制限時間が終了しました。時間切れを処理してください。")
     require(id not in r["done"],"すでに操作を確定しました。")
     if a=="room_forfeit":
         r["forfeit"].append(id)
+        if r["game"]=="ttt":
+            r["done"]=list(r["players"]); room_finish(s,r,id); return
+    elif a=="room_rps":
+        require(r["game"]=="rps","じゃんけんの部屋ではありません。")
+        r["choices"][id]=integer(d.get("choice"),0,2)
+    elif a=="room_ttt":
+        require(r["game"]=="ttt" and r["turn"]==id,"あなたの手番ではありません。")
+        pos=integer(d.get("pos"),0,8)
+        require(r["board"][pos] is None,"すでに置かれています。")
+        r["board"][pos]=id
+        if ttt_winner(r["board"]) or all(r["board"]):
+            r["done"]=list(r["players"]); room_finish(s,r,id)
+        else:
+            r["turn"]=next(k for k in r["players"] if k!=id)
+            r["deadline"]=int(time.time())+180
+        return
     elif a=="room_draw":
         require(r["game"]=="poker","ポーカーではありません。")
         chosen=d.get("discard")
@@ -317,11 +364,17 @@ def chat_rooms(s):
     return rooms
 def chat_allowed(r,id):
     return r["code"]=="GENERAL" or id in r["members"]
+def chat_listable(r,id):
+    return not r["closed"] and (r["public"] or bool(r.get("keyHash")) or chat_allowed(r,id))
+def roster(s):
+    return [{"id":k,"name":u["name"],"frozen":bool(u.get("frozen"))} for k,u in s["users"].items() if not u.get("deleted")]
 def chat_summary(r,id):
-    return {k:r[k] for k in ("code","title","owner","public","closed","created","last")}|{"joined":chat_allowed(r,id),"memberCount":len(r["members"]) if r["code"]!="GENERAL" else None,"messageCount":len(r["messages"])}
+    joined=chat_allowed(r,id)
+    visible=r["public"] or joined
+    return {k:r[k] for k in ("code","title","owner","public","closed","created")}|{"last":r["last"] if visible else "","joined":joined,"keyed":bool(r.get("keyHash")),"memberCount":(len(r["members"]) if r["code"]!="GENERAL" else None) if visible else None,"messageCount":len(r["messages"]) if visible else 0}
 def chat_view(s,id):
     rooms=chat_rooms(s)
-    return [chat_summary(r,id) for r in rooms.values() if not r["closed"] and (r["public"] or chat_allowed(r,id))]
+    return [chat_summary(r,id) for r in rooms.values() if chat_listable(r,id)]
 def chat_messages(s,id,code):
     r=chat_rooms(s).get(code)
     require(r,"チャット部屋が見つかりません。")
@@ -332,7 +385,7 @@ def chat_messages(s,id,code):
         item={k:v for k,v in m.items() if k!="text" or not m.get("removed")}
         if m.get("removed"): item["text"]="（削除されたメッセージ）"
         messages.append(item)
-    return {"room":chat_summary(r,id),"messages":messages,"members":r["members"] if r["code"]!="GENERAL" else []}
+    return {"room":chat_summary(r,id),"messages":messages,"members":[k for k in (r["members"] if r["code"]!="GENERAL" else list(s["users"])) if k in s["users"] and not s["users"][k].get("deleted")],"roster":roster(s)}
 def chat_action(s,id,a,d,admin,memo):
     rooms=chat_rooms(s)
     if a=="chat_create":
@@ -340,12 +393,18 @@ def chat_action(s,id,a,d,admin,memo):
         require(isinstance(title,str) and 1<=len(title.strip())<=40,"部屋名は1〜40文字にしてください。")
         public=d.get("public")
         require(type(public) is bool,"公開設定が正しくありません。")
+        first=d.get("first")
+        require(isinstance(first,str) and 1<=len(first.strip())<=1000,"最初の一言は1〜1000文字にしてください。")
+        key=d.get("key","")
+        if not public: require(isinstance(key,str) and 4<=len(key.strip())<=64,"鍵ワードは4〜64文字にしてください。")
         require(sum(1 for r in rooms.values() if not r["closed"])<100,"チャット部屋の上限に達しています。")
         require(sum(1 for r in rooms.values() if r["owner"]==id and not r["closed"])<10,"作成できる部屋は10個までです。")
         while True:
             code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
             if code not in rooms: break
-        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[],"closed":False,"created":now(),"last":now()}
+        stamp=now()
+        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[{"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":first.strip(),"at":stamp,"removed":False}],"closed":False,"created":stamp,"last":stamp}
+        if not public: rooms[code]["keyHash"]=generate_password_hash(key.strip())
         ev(s,id,"chat_create",[id],"チャット部屋作成: "+title.strip(),chat=code)
         return {"chatCode":code}
     code=clean(d.get("code"),12).upper()
@@ -370,6 +429,14 @@ def chat_action(s,id,a,d,admin,memo):
     if a=="chat_join":
         if code!="GENERAL" and id not in r["members"]:
             require(len(r["members"])<100,"定員に達しています。")
+            if r.get("keyHash"):
+                q=attempts["chat-key:"+id]
+                t=time.monotonic()
+                while q and t-q[0]>60: q.popleft()
+                require(len(q)<8,"鍵ワードの試行が多すぎます。1分後にお試しください。")
+                q.append(t)
+                key=d.get("key","")
+                require(isinstance(key,str) and len(key)<=64 and check_password_hash(r["keyHash"],key.strip()),"鍵ワードが違います。")
             r["members"].append(id)
             ev(s,id,"chat_join",[id],"チャット部屋参加: "+r["title"],chat=code)
         return {"chatCode":code}
@@ -396,10 +463,12 @@ def chat_action(s,id,a,d,admin,memo):
 def view(s,id):
     admin=s["users"][id]["role"]=="admin"
     u=s["users"][id]
-    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s),"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
-    "events":[e for e in s["events"] if admin or id in e["people"]][-500:][::-1],
+    "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
+    "personalEvents":[e for e in s["events"] if id in e["people"] and e["kind"] not in ("login","logout","register","password")][-500:][::-1],
+    "adminLoginEvents":[e for e in s["events"] if e["kind"] in ("login","logout")][-500:][::-1] if admin else [],
     "adminUsers":[publicuser(s,k) for k in s["users"]] if admin else [],
     "names":{k:u["name"] for k,u in s["users"].items()}}
 @app.after_request
@@ -442,18 +511,18 @@ def chat_inbox():
         usable(s,id)
         out=[]
         for r in chat_rooms(s).values():
-            if r["closed"] or not (r["public"] or chat_allowed(r,id)): continue
+            if not chat_listable(r,id): continue
             item=chat_summary(r,id)
-            # A room's text and message metadata are visible only to its members.
-            if chat_allowed(r,id):
+            # Public previews are visible to logged-in users; private previews only to members.
+            if r["public"] or chat_allowed(r,id):
                 messages=[m for m in r["messages"] if not m.get("removed")]
-                item["markers"]=[{"id":m["id"],"at":m["at"],"sender":m["sender"]} for m in messages[-200:]]
+                if chat_allowed(r,id): item["markers"]=[{"id":m["id"],"at":m["at"],"sender":m["sender"]} for m in messages[-200:]]
                 if messages:
                     m=messages[-1]
                     item["preview"]={"id":m["id"],"at":m["at"],"sender":m["sender"],"senderName":m["senderName"],"text":m["text"][:160]}
                 else: item["preview"]=None
             out.append(item)
-        return {"rooms":out}
+        return {"rooms":out,"roster":roster(s)}
     except Invalid as e:
         return jsonify(error=str(e)),403
     except Exception:
@@ -515,6 +584,7 @@ def action():
         id=session.get("id"); require(id in s["users"],"ログインしてください。"); me=usable(s,id)
         admin=me["role"]=="admin"
         memo=clean(d.get("memo"),200)
+        require(a not in ("loan","match"),"新規の貸し借り・手動勝敗登録は終了しました。送金をご利用ください。")
         if a=="send":
             to=d.get("to"); require(to!=id); usable(s,to); amt=integer(d.get("amount"),1)
             move(s,{id:-amt,to:amt})
@@ -530,14 +600,14 @@ def action():
             lender,borrower=(id,other) if direction=="lend" else (other,id)
             r={"id":uid(),"kind":"loan","actor":id,"people":[id,other],"approved":[id],"status":"pending","at":now(),"lender":lender,"borrower":borrower,"amount":amt,"total":total,"rate":rate,"due":due,"memo":memo}
             s["requests"][r["id"]]=r
-            ev(s,id,"request",r["people"],"貸し借り申請 "+str(amt)+"円",requestId=r["id"])
+            ev(s,id,"request",r["people"],"貸し借り申請 "+str(amt)+"円'",requestId=r["id"])
         elif a=="match":
             entries=d.get("entries"); require(isinstance(entries,list) and 2<=len(entries)<=20)
             delta={}; results={}
             for ent in entries:
                 require(isinstance(ent,dict)); k=ent.get("id"); usable(s,k); require(k not in delta); delta[k]=integer(ent.get("delta"),-MAX,MAX)
                 result=ent.get("result"); require(result in ("win","loss","draw")); results[k]=result
-            require(id in delta and sum(delta.values())==0,"参加者全員の収支合計を0円にしてください。")
+            require(id in delta and sum(delta.values())==0,"参加者全員の収支合計を0円'にしてください。")
             game=clean(d.get("game"),50); require(game,"ゲーム名を入力してください。")
             r={"id":uid(),"kind":"match","actor":id,"people":list(delta),"approved":[id],"status":"pending","at":now(),"delta":delta,"results":results,"game":game,"memo":memo}
             s["requests"][r["id"]]=r; ev(s,id,"request",r["people"],game+" の勝敗申請",requestId=r["id"])
