@@ -49,14 +49,43 @@ def ev(s,actor,kind,people,detail,**extra):
 def move(s,delta):
     for k,v in delta.items():
         u=member(s,k)
+        require(not u.get("deleted"),"削除済みアカウントは決済できません。")
         require(0<=u["balance"]+v<=MAX,"決済条件を満たしていません。")
     for k,v in delta.items(): s["users"][k]["balance"]+=v
 def usable(s,id):
-    u=member(s,id); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
+    u=member(s,id); require(not u.get("deleted"),"このアカウントは削除済みです。"); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
 def loanstats(s,id):
     lent=sum(l["remaining"] for l in s["loans"].values() if l["lender"]==id)
     debt=sum(l["remaining"] for l in s["loans"].values() if l["borrower"]==id)
     return lent,debt
+def rename_account(s,actor,target,new_name,reason):
+    u=member(s,target)
+    require(not u.get("deleted"),"削除済みアカウントは変更できません。")
+    require(isinstance(new_name,str),"名前を入力してください。")
+    new_name=new_name.strip()
+    require(1<=len(new_name)<=24,"名前は1〜24文字にしてください。")
+    require(not any(k!=target and v["name"].casefold()==new_name.casefold() for k,v in s["users"].items()),"この名前は使用できません。")
+    old=u["name"]
+    require(old!=new_name,"現在と異なる名前を入力してください。")
+    u["name"]=new_name
+    ev(s,actor,"rename",[target],old+" → "+new_name+((" / "+reason) if reason else ""),oldName=old,newName=new_name)
+def delete_account(s,actor,target,reason):
+    u=member(s,target)
+    require(u["role"]!="admin","管理者アカウントは削除できません。")
+    require(not u.get("deleted"),"このアカウントは削除済みです。")
+    lent,debt=loanstats(s,target)
+    require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
+    require(u["balance"]==0,"残高を0 Gにしてから削除してください。")
+    for r in s["requests"].values():
+        if target in r["people"] and r["status"]=="pending":
+            r["status"]="cancelled"
+            ev(s,actor,"cancel",r["people"],"アカウント削除に伴う申請取消",requestId=r["id"])
+    u["deleted"]=True
+    u["deletedAt"]=now()
+    u["frozen"]=True
+    u["password"]=""
+    u.pop("poker",None)
+    ev(s,actor,"delete_account",[target],u["name"]+" / "+reason)
 def poker_rank(hand):
     ranks=[c%13+2 for c in hand]
     suits=[c//13 for c in hand]
@@ -100,12 +129,12 @@ def practice_finish(s,id,game,own,cpu,rank,extra):
     ev(s,id,"practice",[id],("ポーカー" if game=="poker" else "チンチロ")+" / CPU対戦 / "+{"win":"勝ち","loss":"負け","draw":"引き分け"}[outcome],results={id:outcome},practice=result)
 def publicuser(s,id):
     u=s["users"][id]; lent,debt=loanstats(s,id)
-    return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt}
+    return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt,"deleted":bool(u.get("deleted")),"deletedAt":u.get("deletedAt")}
 def view(s,id):
     admin=s["users"][id]["role"]=="admin"
     u=s["users"][id]
     pending=u.get("poker")
-    return {"me":publicuser(s,id),"practice":u.get("practice",{}),"lastPractice":u.get("lastPractice"),"poker": {"hand":pending["hand"]} if pending else None,"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and u["id"]!=id],
+    return {"me":publicuser(s,id),"practice":u.get("practice",{}),"lastPractice":u.get("lastPractice"),"poker": {"hand":pending["hand"]} if pending else None,"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if admin or id in e["people"]][-500:][::-1],
@@ -132,7 +161,7 @@ def state():
     try:
         conn,s=load()
         id=session.get("id")
-        if id not in s["users"] or s["users"][id]["frozen"]:
+        if id not in s["users"] or s["users"][id]["frozen"] or s["users"][id].get("deleted"):
             session.clear()
             return {"loggedIn":False,"needsAdmin":not any(u["role"]=="admin" for u in s["users"].values())}
         return {"loggedIn":True,**view(s,id)}
@@ -165,7 +194,7 @@ def action():
             require(1<=len(name)<=24,"名前は1〜24文字にしてください。")
             existing=next((u for u in s["users"].values() if u["name"].casefold()==name.casefold()),None)
             if a=="login":
-                require(existing and not existing["frozen"] and check_password_hash(existing["password"],pw),"名前またはパスワードが違います。")
+                require(existing and not existing.get("deleted") and not existing["frozen"] and check_password_hash(existing["password"],pw),"名前またはパスワードが違います。")
                 id=existing["id"]
             else:
                 require(not existing,"この名前は使用できません。")
@@ -234,13 +263,28 @@ def action():
             amt=integer(d.get("amount"),1); require(amt<=l["remaining"],"返済額が残額を超えています。")
             delta={id:-amt,l["lender"]:amt}; move(s,delta); l["remaining"]-=amt
             ev(s,id,"repay",[id,l["lender"]],memo or "返済",delta=delta,loanId=l["id"],amount=amt)
+        elif a in ("rename_self","delete_self","rename_user","delete_user"):
+            if a in ("rename_user","delete_user"):
+                require(admin,"管理者権限が必要です。")
+                target=d.get("to")
+                require(memo,"理由を入力してください。")
+            else:
+                target=id
+                old=d.get("password")
+                require(isinstance(old,str) and len(old)<=128 and check_password_hash(me["password"],old),"現在のパスワードが違います。")
+            if a in ("rename_self","rename_user"):
+                rename_account(s,id,target,d.get("name"),memo)
+            else:
+                require(d.get("confirm")=="DELETE","削除を確認してください。")
+                delete_account(s,id,target,memo or "本人による削除")
+                if target==id: session.clear()
         elif a in ("adjust","freeze","reverse"):
             require(admin,"管理者権限が必要です。"); require(memo,"理由を入力してください。")
             if a=="adjust":
                 k=d.get("to"); member(s,k); amt=integer(d.get("amount"),-MAX,MAX); require(amt!=0)
                 move(s,{k:amt}); ev(s,id,"adjust",[k],memo,delta={k:amt})
             elif a=="freeze":
-                k=d.get("to"); u=member(s,k); require(u["role"]!="admin","管理者は停止できません。"); u["frozen"]=not u["frozen"]
+                k=d.get("to"); u=member(s,k); require(not u.get("deleted"),"削除済みアカウントは復帰できません。"); require(u["role"]!="admin","管理者は停止できません。"); u["frozen"]=not u["frozen"]
                 ev(s,id,"freeze",[k],("停止: " if u["frozen"] else "解除: ")+memo)
             else:
                 e=next((x for x in s["events"] if x["id"]==d.get("event")),None)
@@ -250,6 +294,7 @@ def action():
                     require(not any(x["kind"]=="repay" and x.get("loanId")==l["id"] and not x.get("reversed") for x in s["events"]),"先に返済を訂正してください。")
                 if e["kind"]=="repay":
                     l=s["loans"].get(e["loanId"]); require(l and l["remaining"]+e["amount"]<=l["total"])
+                require(not any(member(s,k).get("deleted") for k in e["people"]),"削除済みアカウントに関係する取引は訂正できません。")
                 delta={k:-v for k,v in e["delta"].items()}; move(s,delta)
                 if e["kind"]=="match":
                     for k,v in e["results"].items(): s["users"][k][v]-=1
