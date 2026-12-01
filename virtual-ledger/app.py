@@ -127,6 +127,110 @@ def dice_turn():
         rolls.append(d)
         if dice_rank(d)[0]!=1: break
     return rolls
+def game_luck(s,id):
+    return max(-100,min(100,member(s,id).get("gameLuck",0)))
+def game_choose(s,id,first,generate,score):
+    luck=game_luck(s,id)
+    if luck==0 or RNG.randrange(100)>=abs(luck): return first
+    choices=[first,generate(),generate()]
+    return (max if luck>0 else min)(choices,key=score)
+def game_dice(s,r,id):
+    forced=r.get("gmDice",{}).pop(id,None)
+    if forced is not None:
+        rolls=[forced]
+        while len(rolls)<3 and dice_rank(rolls[-1])[0]==1:
+            rolls.append([RNG.randint(1,6) for _ in range(3)])
+        return rolls
+    return game_choose(s,id,dice_turn(),dice_turn,lambda rolls:dice_rank(rolls[-1]))
+def game_deal(s,deck,id):
+    hand=game_choose(s,id,list(reversed(deck[-5:])),lambda:RNG.sample(deck,5),poker_rank)
+    for c in hand: deck.remove(c)
+    return hand
+def game_draw(s,r,id,indices):
+    if not indices: return
+    queued=r.setdefault("gmCards",{})
+    own=queued.get(id,[])
+    fixed=own[:len(indices)]
+    reserved={c for cards in queued.values() for c in cards}
+    deck=r["deck"]; discarded=r.setdefault("pokerDiscard",[])
+    needed=len(indices)-len(fixed)
+    if any(c not in deck for c in fixed) or sum(c not in reserved for c in deck)<needed:
+        deck.extend(discarded); discarded.clear(); RNG.shuffle(deck)
+    pool=[c for c in deck if c not in reserved]
+    require(all(c in deck for c in fixed) and len(pool)>=needed,"交換可能なカードが不足しています。")
+    hand=r["hands"][id]
+    def candidate(extra):
+        out=hand[:]
+        for i,c in zip(indices,fixed+extra): out[i]=c
+        return out
+    base=list(reversed(pool[-needed:])) if needed else []
+    extra=game_choose(s,id,base,lambda:RNG.sample(pool,needed),lambda x:poker_rank(candidate(x))) if needed else []
+    old=[hand[i] for i in indices]
+    for i,c in zip(indices,fixed+extra):
+        deck.remove(c); hand[i]=c
+    discarded.extend(old)
+    if own:
+        rest=own[len(fixed):]
+        if rest: queued[id]=rest
+        else: queued.pop(id,None)
+def gm_action(s,actor,a,d,admin):
+    require(admin,"管理者権限が必要です。")
+    target=d.get("target")
+    require(isinstance(target,str),"対象を選択してください。")
+    u=usable(s,target)
+    if a=="gm_luck":
+        value=integer(d.get("luck"),-100,100)
+        u["gameLuck"]=value
+        ev(s,actor,"gm_control",[actor],"運の補正: "+u["name"]+" / "+str(value),target=target)
+        return
+    code=d.get("code")
+    require(isinstance(code,str),"部屋を選択してください。")
+    r=s.get("rooms",{}).get(code)
+    require(r and r["phase"]=="playing" and target in r["players"],"進行中の部屋と参加者を選択してください。")
+    require(d.get("roundId")==r["roundId"],"対戦が更新されました。")
+    require(target not in r.get("done",[]) and target not in r.get("forfeit",[]),"操作済みの参加者です。")
+    if a in ("gm_dice","gm_dice_clear"):
+        require(r["game"]=="dice","チンチロの部屋を選択してください。")
+        require(target not in r.get("rolls",{}),"すでにサイコロを振っています。")
+        q=r.setdefault("gmDice",{})
+        if a=="gm_dice":
+            roll=d.get("roll")
+            require(isinstance(roll,list) and len(roll)==3 and all(type(x) is int and 1<=x<=6 for x in roll),"出目は1〜6を3個指定してください。")
+            q[target]=roll
+            detail="次の出目: "+u["name"]+" / "+str(roll)
+        else:
+            q.pop(target,None); detail="出目指定解除: "+u["name"]
+    elif a in ("gm_card","gm_card_clear"):
+        require(r["game"]=="poker" and not r.get("pokerLocked",False),"交換可能なポーカーの部屋を選択してください。")
+        require(r.get("pokerStage")!="bet2","カード交換は終了しています。")
+        q=r.setdefault("gmCards",{})
+        if a=="gm_card":
+            c=integer(d.get("card"),0,51)
+            free=set(r.get("deck",[])+r.get("pokerDiscard",[]))
+            reserved={v for cards in q.values() for v in cards}
+            require(c in free and c not in reserved,"そのカードは使用中または指定済みです。")
+            require(len(q.get(target,[]))<3,"次回交換の指定は3枚までです。")
+            q.setdefault(target,[]).append(c)
+            detail="次の交換カード: "+u["name"]+" / "+str(c)
+        else:
+            q.pop(target,None); detail="交換カード指定解除: "+u["name"]
+    else: raise Invalid("不明な管理操作です。")
+    ev(s,actor,"gm_control",[actor],detail,target=target,room=r["code"],roundId=r["roundId"])
+def gm_view(s):
+    rooms=[]
+    for r in s.get("rooms",{}).values():
+        if r["phase"]!="playing" or r["game"] not in ("poker","dice"): continue
+        row={"code":r["code"],"title":r["title"],"game":r["game"],"roundId":r["roundId"],"players":r["players"],"done":r.get("done",[]),"forfeit":r.get("forfeit",[])}
+        if r["game"]=="dice":
+            row["dice"]=r.get("gmDice",{})
+            row["rolled"]=list(r.get("rolls",{}))
+        else:
+            row["cards"]=r.get("gmCards",{})
+            reserved={c for cards in row["cards"].values() for c in cards}
+            row["free"]=sorted(set(r.get("deck",[])+r.get("pokerDiscard",[]))-reserved)
+            row["locked"]=r.get("pokerLocked",False) or r.get("pokerStage")=="bet2"
+        rooms.append(row)
+    return {"users":[{"id":k,"name":u["name"],"luck":game_luck(s,k)} for k,u in s["users"].items() if not u.get("deleted") and not u.get("frozen")],"rooms":rooms}
 def room_of(s,id):
     return next((r for r in s.get("rooms",{}).values() if id in r["players"]),None)
 def payout_headroom(s,id):
@@ -443,7 +547,7 @@ def poker_start(s,r,actor):
     people=r["players"]; rules=poker_rules(r)
     r["pokerMode"]="practice"; r["rules"]=rules; r["stake"]=0
     deck=list(range(52)); RNG.shuffle(deck)
-    r["hands"]={k:[deck.pop() for _ in range(5)] for k in people}; r["deck"]=deck
+    r["hands"]={k:game_deal(s,deck,k) for k in people}; r["deck"]=deck
     r["pokerPaid"]={k:rules["ante"] for k in people}
     r["pokerDealer"]=people[(r["round"]-1)%len(people)]
     r["step"]=0
@@ -463,13 +567,7 @@ def poker_action(s,r,id,a,d):
         require(not r.get("pokerLocked",False) and not r.get("pokerExchanged",False),"交換は締め切られたか、この手番で交換済みです。")
         chosen=d.get("discard")
         require(isinstance(chosen,list) and 1<=len(chosen)<=3 and all(type(i) is int and 0<=i<5 for i in chosen) and len(set(chosen))==len(chosen),"1〜3枚を選んでください。")
-        old=[r["hands"][id][i] for i in chosen]
-        discard=r.setdefault("pokerDiscard",[])
-        if len(r["deck"])<len(chosen):
-            r["deck"].extend(discard); discard.clear(); RNG.shuffle(r["deck"])
-        require(len(r["deck"])>=len(chosen),"交換できるカードがありません。")
-        for i in chosen: r["hands"][id][i]=r["deck"].pop()
-        discard.extend(old)
+        game_draw(s,r,id,chosen)
         r["pokerExchanged"]=True
         counts=r.setdefault("pokerExchangeCounts",{}); counts[id]=counts.get(id,0)+1
         r["step"]+=1
@@ -486,7 +584,7 @@ def poker_action(s,r,id,a,d):
         require(a=="room_draw","カード交換を選択してください。")
         chosen=d.get("discard")
         require(isinstance(chosen,list) and len(chosen)<=3 and all(type(i) is int and 0<=i<5 for i in chosen) and len(set(chosen))==len(chosen),"交換できるカードは0〜3枚です。")
-        for i in chosen: r["hands"][id][i]=r["deck"].pop()
+        game_draw(s,r,id,chosen)
     else:
         bet=r["pokerBet"][id]; high=r["pokerHigh"]; limit=poker_limit(r,id)
         if a=="room_poker_check": require(bet==high,"コールまたはフォールドしてください。")
@@ -575,7 +673,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -771,10 +869,10 @@ def room_action(s,id,a,d,admin,memo):
         require(r["game"]=="poker","ポーカーではありません。")
         chosen=d.get("discard")
         require(isinstance(chosen,list) and len(chosen)<=3 and all(type(x) is int and 0<=x<5 for x in chosen) and len(set(chosen))==len(chosen),"交換できるカードは0〜3枚です。")
-        for i in chosen: r["hands"][id][i]=r["deck"].pop()
+        game_draw(s,r,id,chosen)
     elif a=="room_roll":
         require(r["game"]=="dice","チンチロではありません。")
-        r["rolls"][id]=dice_turn()
+        r["rolls"][id]=game_dice(s,r,id)
     else:
         raise Invalid("不明な部屋操作です。")
     r["done"].append(id)
@@ -922,6 +1020,23 @@ def headers(r):
 def home(): return send_from_directory(BASE,"index.html")
 @app.get("/admin")
 def admin_page(): return send_from_directory(BASE,"index.html")
+GM_PAGE = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>LEDGER 管理ツール</title><style>*{box-sizing:border-box}body{margin:0;background:#101e29;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:650px;margin:auto;padding:18px}a{color:#9de4d0}h1{font-size:23px}h2{font-size:18px}section{border:1px solid #405565;border-radius:16px;padding:16px;margin:14px 0;background:#1d303c}label{display:block;margin:12px 0}select,input,button{font:inherit;border:1px solid #526979;border-radius:10px;color:#f2f7fa;background:#152632;min-height:48px;padding:10px;width:100%}button{background:#315044;font-weight:bold;cursor:pointer;touch-action:manipulation}button:active{opacity:.8}button:disabled{opacity:.45}small,p{color:#b9cdd6}#notice{position:sticky;top:0;padding:12px;background:#294b42;border-radius:10px;z-index:1;display:none}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.dice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.danger{background:#492f38}input[type=range]{padding:0;min-height:44px;accent-color:#78cfb8}output{font-size:23px;font-weight:bold;color:#93e0ce}.small{font-size:13px}h2{margin-top:0}#roundControls[hidden],#diceControls[hidden],#cardControls[hidden]{display:none}</style></head><body><main><a href=\"/admin\">← 管理者画面</a><h1>ゲーム管理ツール</h1><div id=\"notice\" role=\"status\"></div><section><h2>参加者ごとの運補正</h2><label>対象<select id=\"account\"></select></label><div>設定値：<output id=\"luckValue\">0</output></div><input id=\"luck\" type=\"range\" min=\"-100\" max=\"100\" value=\"0\" aria-label=\"運補正\"><p class=\"small\">−100〜＋100。0が通常。チンチロとポーカーの配札・交換に適用。</p><div class=\"grid\"><button id=\"saveLuck\">保存</button><button id=\"zeroLuck\">0に戻す</button></div></section><section><h2>進行中の対戦</h2><button id=\"reload\">一覧を更新</button><label>部屋<select id=\"room\"></select></label><div id=\"roundControls\" hidden><label>対象参加者<select id=\"player\"></select></label><p id=\"summary\" class=\"small\"></p><div id=\"diceControls\" hidden><h2>次の出目</h2><div class=\"dice\" id=\"diceInputs\"></div><div id=\"presets\" class=\"grid\" style=\"margin:12px 0\"></div><div class=\"grid\"><button id=\"saveDice\">次の1回に適用</button><button id=\"clearDice\" class=\"danger\">指定解除</button></div></div><div id=\"cardControls\" hidden><h2>次のカード交換</h2><label>未使用カード<select id=\"card\"></select></label><p id=\"queued\" class=\"small\"></p><div class=\"grid\"><button id=\"saveCard\">交換に1枚追加</button><button id=\"clearCard\" class=\"danger\">指定解除</button></div><p class=\"small\">次回交換時に選択した枚数まで消費。残りは次回以降に適用されます。</p></div></div></section><p class=\"small\">ゲーム内の操作専用。現金・景品・外部交換には使用できません。管理者操作は監査記録に保存されます。</p></main><script>\nconst $=id=>document.getElementById(id);let data={users:[],rooms:[]},busy=false;\nfunction notice(t){$('notice').textContent=t;$('notice').style.display='block'}\nfunction options(el,items,value){el.replaceChildren();for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}if(items.some(([v])=>String(v)===String(value)))el.value=value}\nfunction person(id){return data.users.find(u=>u.id===id)}\nfunction room(){return data.rooms.find(r=>r.code===$('room').value)}\nfunction face(c){let n=c%13+2;return ({11:'J',12:'Q',13:'K',14:'A'}[n]||n)+['♠','♥','♦','♣'][Math.floor(c/13)]}\nfunction syncLuck(){$('luck').value=person($('account').value)?.luck??0;$('luckValue').value=$('luck').value}\nfunction syncRoom(){let r=room(),old=$('player').value;$('roundControls').hidden=!r;if(!r)return;options($('player'),r.players.filter(k=>person(k)&&!r.done.includes(k)&&!r.forfeit.includes(k)&&!r.rolled?.includes(k)).map(k=>[k,person(k).name]),old);syncPlayer()}\nfunction syncPlayer(){let r=room(),id=$('player').value;if(!r)return;$('diceControls').hidden=r.game!=='dice';$('cardControls').hidden=r.game!=='poker';$('summary').textContent=id?'対象：'+person(id)?.name:'操作可能な参加者はいません';let roll=r.dice?.[id];if(roll)roll.forEach((n,i)=>$('d'+i).value=n);$('summary').textContent+=(roll?' / 予約済み '+roll.join('-'):'');if(r.game==='poker'){options($('card'),(r.free||[]).map(c=>[c,face(c)]),$('card').value);$('queued').textContent='予約：'+((r.cards?.[id]||[]).map(face).join('、')||'なし')+(r.locked?' / 交換終了':'');$('saveCard').disabled=r.locked||!id||!r.free?.length}}\nasync function load(){try{let response=await fetch('/api/admin/game-controls',{cache:'no-store'});let j=await response.json();if(!response.ok)throw Error(j.error||'取得失敗');let old=$('account').value,rc=$('room').value;data=j;options($('account'),j.users.map(u=>[u.id,u.name+'（'+u.luck+'）']),old);options($('room'),j.rooms.map(r=>[r.code,r.title+' / '+r.code]),rc);syncLuck();syncRoom()}catch(e){notice(e.message)}}\nasync function action(action,fields){if(busy)return;busy=true;try{let r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})});let j=await r.json();if(!r.ok)throw Error(j.error||'操作失敗');notice('設定を保存しました');await load()}catch(e){notice(e.message)}finally{busy=false}}\nfunction roundAction(a,extra={}){let r=room(),target=$('player').value;if(!r||!target){notice('部屋と対象を選択してください');return}action(a,{code:r.code,roundId:r.roundId,target,...extra})}\nfor(let i=0;i<3;i++){let e=document.createElement('select');e.id='d'+i;e.setAttribute('aria-label','サイコロ'+(i+1));options(e,Array.from({length:6},(_,j)=>[j+1,j+1]),1);$('diceInputs').append(e)}\nfor(const [label,roll] of [['ピンゾロ',[1,1,1]],['ゾロ目',[6,6,6]],['シゴロ',[4,5,6]],['ヒフミ',[1,2,3]],['目なし',[1,3,5]],['ランダム',null]]){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{let v=roll||Array.from({length:3},()=>Math.floor(Math.random()*6)+1);v.forEach((x,i)=>$('d'+i).value=x)};$('presets').append(b)}\n$('account').onchange=syncLuck;$('luck').oninput=()=>$('luckValue').value=$('luck').value;$('saveLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:Number($('luck').value)});$('zeroLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:0});$('room').onchange=syncRoom;$('player').onchange=syncPlayer;$('reload').onclick=load;$('saveDice').onclick=()=>roundAction('gm_dice',{roll:[0,1,2].map(i=>Number($('d'+i).value))});$('clearDice').onclick=()=>roundAction('gm_dice_clear');$('saveCard').onclick=()=>roundAction('gm_card',{card:Number($('card').value)});$('clearCard').onclick=()=>roundAction('gm_card_clear');load();\n</script></body></html>"
+@app.get("/admin/game-controls")
+@app.get("/api/admin/game-controls")
+def gm_page():
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        require(isinstance(id,str) and id in s["users"] and usable(s,id)["role"]=="admin","管理者権限が必要です。")
+        if request.path.startswith("/api/"): return gm_view(s)
+        return make_response(GM_PAGE,200,{"Content-Type":"text/html; charset=utf-8"})
+    except Invalid as e: return jsonify(error=str(e)),403
+    except Exception:
+        app.logger.exception("gm_page")
+        return jsonify(error="取得に失敗しました。"),503
+    finally:
+        if conn: conn.close()
 @app.get("/health")
 def health(): return {"running":True,"databaseConfigured":bool(DB)}
 @app.get("/api/state")
@@ -1124,6 +1239,8 @@ def action():
                 elif e["kind"]=="loan": del s["loans"][l["id"]]
                 e["reversed"]=True
                 ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif isinstance(a,str) and a.startswith("gm_"):
+            gm_action(s,id,a,d,admin)
         elif isinstance(a,str) and a.startswith("chat_"):
             extra=chat_action(s,id,a,d,admin,memo)
             save(conn,s)
