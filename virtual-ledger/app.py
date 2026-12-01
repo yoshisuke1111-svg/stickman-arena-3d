@@ -432,6 +432,35 @@ def state():
         return jsonify(error="データベースに接続できません。"),503
     finally:
         if conn: conn.close()
+@app.get("/api/chat/inbox")
+def chat_inbox():
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        require(id in s["users"],"ログインしてください。")
+        usable(s,id)
+        out=[]
+        for r in chat_rooms(s).values():
+            if r["closed"] or not (r["public"] or chat_allowed(r,id)): continue
+            item=chat_summary(r,id)
+            # A room's text and message metadata are visible only to its members.
+            if chat_allowed(r,id):
+                messages=[m for m in r["messages"] if not m.get("removed")]
+                item["markers"]=[{"id":m["id"],"at":m["at"],"sender":m["sender"]} for m in messages[-200:]]
+                if messages:
+                    m=messages[-1]
+                    item["preview"]={"id":m["id"],"at":m["at"],"sender":m["sender"],"senderName":m["senderName"],"text":m["text"][:160]}
+                else: item["preview"]=None
+            out.append(item)
+        return {"rooms":out}
+    except Invalid as e:
+        return jsonify(error=str(e)),403
+    except Exception:
+        app.logger.exception("chat_inbox")
+        return jsonify(error="チャット一覧を取得できません。"),503
+    finally:
+        if conn: conn.close()
 @app.get("/api/chat/<code>")
 def chat_read(code):
     conn=None
