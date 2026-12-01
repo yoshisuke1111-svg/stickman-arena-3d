@@ -1,0 +1,227 @@
+import os, json, uuid, datetime, secrets, hmac, time
+from collections import defaultdict, deque
+from functools import wraps
+from flask import Flask, request, jsonify, session, send_from_directory, make_response
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.middleware.proxy_fix import ProxyFix
+import psycopg
+from psycopg.types.json import Jsonb
+
+app=Flask(__name__,static_folder=None)
+app.wsgi_app=ProxyFix(app.wsgi_app,x_proto=1)
+app.secret_key=os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=7), MAX_CONTENT_LENGTH=32768)
+DB=os.environ.get("DATABASE_URL","")
+SETUP=os.environ.get("ADMIN_SETUP_CODE","")
+MAX=10**12
+BASE=os.path.dirname(os.path.abspath(__file__))
+attempts=defaultdict(deque)
+class Invalid(Exception): pass
+def require(test,msg="入力内容を確認してください。"):
+    if not test: raise Invalid(msg)
+def uid(): return uuid.uuid4().hex
+def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def clean(x,n=100): return str(x or "").strip()[:n]
+def integer(x,minimum=0,maximum=MAX):
+    require(type(x) is int and minimum<=x<=maximum,"金額や数値が正しくありません。")
+    return x
+def newstate(): return {"users":{},"requests":{},"loans":{},"events":[]}
+def connect(): return psycopg.connect(DB,connect_timeout=8)
+def load(lock=False):
+    conn=connect()
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS ledger_state (id integer PRIMARY KEY, data jsonb NOT NULL)")
+        conn.execute("INSERT INTO ledger_state VALUES (1,%s) ON CONFLICT DO NOTHING",(Jsonb(newstate()),))
+        row=conn.execute("SELECT data FROM ledger_state WHERE id=1"+(" FOR UPDATE" if lock else "")).fetchone()
+        return conn,row[0]
+    except Exception:
+        conn.close()
+        raise
+def save(conn,s): conn.execute("UPDATE ledger_state SET data=%s WHERE id=1",(Jsonb(s),)); conn.commit()
+def member(s,id): 
+    require(isinstance(id,str) and id in s["users"],"参加者が見つかりません。")
+    return s["users"][id]
+def ev(s,actor,kind,people,detail,**extra):
+    e={"id":uid(),"at":now(),"actor":actor,"kind":kind,"people":list(dict.fromkeys(people)),"detail":detail,**extra}
+    s["events"].append(e)
+    return e
+def move(s,delta):
+    for k,v in delta.items():
+        u=member(s,k)
+        require(0<=u["balance"]+v<=MAX,"決済条件を満たしていません。")
+    for k,v in delta.items(): s["users"][k]["balance"]+=v
+def usable(s,id):
+    u=member(s,id); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
+def loanstats(s,id):
+    lent=sum(l["remaining"] for l in s["loans"].values() if l["lender"]==id)
+    debt=sum(l["remaining"] for l in s["loans"].values() if l["borrower"]==id)
+    return lent,debt
+def publicuser(s,id):
+    u=s["users"][id]; lent,debt=loanstats(s,id)
+    return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt}
+def view(s,id):
+    admin=s["users"][id]["role"]=="admin"
+    return {"me":publicuser(s,id),"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and u["id"]!=id],
+    "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
+    "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
+    "events":[e for e in s["events"] if admin or id in e["people"]][-500:][::-1],
+    "adminUsers":[publicuser(s,k) for k in s["users"]] if admin else [],
+    "names":{k:u["name"] for k,u in s["users"].items()}}
+@app.after_request
+def headers(r):
+    r.headers["Cache-Control"]="no-store"
+    r.headers["X-Content-Type-Options"]="nosniff"
+    r.headers["X-Frame-Options"]="DENY"
+    r.headers["Referrer-Policy"]="no-referrer"
+    r.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    return r
+@app.get("/")
+def home(): return send_from_directory(BASE,"index.html")
+@app.get("/health")
+def health(): return {"running":True,"databaseConfigured":bool(DB)}
+@app.get("/api/state")
+def state():
+    if not DB: return jsonify(error="データベース接続が未設定です。管理者が Render の環境変数 DATABASE_URL を設定してください。",setup=True),503
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        if id not in s["users"] or s["users"][id]["frozen"]:
+            session.clear()
+            return {"loggedIn":False,"needsAdmin":not any(u["role"]=="admin" for u in s["users"].values())}
+        return {"loggedIn":True,**view(s,id)}
+    except Exception:
+        app.logger.exception("state")
+        return jsonify(error="データベースに接続できません。"),503
+    finally:
+        if conn: conn.close()
+@app.post("/api/action")
+def action():
+    if not DB: return jsonify(error="データベース接続が未設定です。"),503
+    if request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json:
+        return jsonify(error="許可されていないリクエストです。"),403
+    d=request.get_json(silent=True)
+    if not isinstance(d,dict): return jsonify(error="入力が正しくありません。"),400
+    a=d.get("action"); conn=None
+    try:
+        if a in ("login","register","setup"):
+            key=request.remote_addr or "unknown"; t=time.monotonic(); q=attempts[key]
+            while q and t-q[0]>600: q.popleft()
+            require(len(q)<30,"試行回数が多すぎます。10分後にお試しください。"); q.append(t)
+        conn,s=load(True)
+        if a=="logout":
+            id=session.get("id")
+            if id in s["users"]: ev(s,id,"logout",[id],"ログアウト")
+            session.clear(); save(conn,s); return {"ok":True}
+        if a in ("login","register","setup"):
+            name=clean(d.get("name"),32); pw=d.get("password")
+            require(isinstance(pw,str) and 8<=len(pw)<=128,"パスワードは8〜128文字にしてください。")
+            require(1<=len(name)<=24,"名前は1〜24文字にしてください。")
+            existing=next((u for u in s["users"].values() if u["name"].casefold()==name.casefold()),None)
+            if a=="login":
+                require(existing and not existing["frozen"] and check_password_hash(existing["password"],pw),"名前またはパスワードが違います。")
+                id=existing["id"]
+            else:
+                require(not existing,"この名前は使用できません。")
+                if a=="setup":
+                    require(SETUP and isinstance(d.get("code"),str) and hmac.compare_digest(SETUP,d["code"]) and not any(u["role"]=="admin" for u in s["users"].values()),"管理者登録コードが無効です。")
+                id=uid()
+                s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"win":0,"loss":0,"draw":0}
+                ev(s,id,"register",[id],"アカウント作成")
+            session.clear(); session["id"]=id; session.permanent=True
+            ev(s,id,"login",[id],"ログイン"); save(conn,s); return {"ok":True}
+        id=session.get("id"); require(id in s["users"],"ログインしてください。"); me=usable(s,id)
+        admin=me["role"]=="admin"
+        memo=clean(d.get("memo"),200)
+        if a=="send":
+            to=d.get("to"); require(to!=id); usable(s,to); amt=integer(d.get("amount"),1)
+            move(s,{id:-amt,to:amt})
+            ev(s,id,"send",[id,to],memo or "送金",delta={id:-amt,to:amt})
+        elif a=="loan":
+            other=d.get("to"); require(other!=id); usable(s,other); amt=integer(d.get("amount"),1)
+            rate=integer(d.get("rate",0),0,100); total=amt+(amt*rate+99)//100; require(total<=MAX)
+            due=clean(d.get("due"),10)
+            if due:
+                try: datetime.date.fromisoformat(due)
+                except ValueError: raise Invalid("返済期限が正しくありません。")
+            direction=d.get("direction"); require(direction in ("borrow","lend"))
+            lender,borrower=(id,other) if direction=="lend" else (other,id)
+            r={"id":uid(),"kind":"loan","actor":id,"people":[id,other],"approved":[id],"status":"pending","at":now(),"lender":lender,"borrower":borrower,"amount":amt,"total":total,"rate":rate,"due":due,"memo":memo}
+            s["requests"][r["id"]]=r
+            ev(s,id,"request",r["people"],"貸し借り申請 "+str(amt)+" G",requestId=r["id"])
+        elif a=="match":
+            entries=d.get("entries"); require(isinstance(entries,list) and 2<=len(entries)<=20)
+            delta={}; results={}
+            for ent in entries:
+                require(isinstance(ent,dict)); k=ent.get("id"); usable(s,k); require(k not in delta); delta[k]=integer(ent.get("delta"),-MAX,MAX)
+                result=ent.get("result"); require(result in ("win","loss","draw")); results[k]=result
+            require(id in delta and sum(delta.values())==0,"参加者全員の収支合計を0 Gにしてください。")
+            game=clean(d.get("game"),50); require(game,"ゲーム名を入力してください。")
+            r={"id":uid(),"kind":"match","actor":id,"people":list(delta),"approved":[id],"status":"pending","at":now(),"delta":delta,"results":results,"game":game,"memo":memo}
+            s["requests"][r["id"]]=r; ev(s,id,"request",r["people"],game+" の勝敗申請",requestId=r["id"])
+        elif a in ("approve","reject","cancel"):
+            r=s["requests"].get(d.get("request")); require(r and r["status"]=="pending","この申請は終了しています。")
+            if a=="cancel":
+                require(admin or r["actor"]==id,"操作権限がありません。")
+                r["status"]="cancelled"; ev(s,id,"cancel",r["people"],"申請を取り消し",requestId=r["id"])
+            else:
+                require(id in r["people"] and id not in r["approved"],"操作権限がありません。")
+                if a=="reject":
+                    r["status"]="rejected"; ev(s,id,"reject",r["people"],"申請を拒否",requestId=r["id"])
+                else:
+                    r["approved"].append(id)
+                    ev(s,id,"approve",r["people"],"申請を承認",requestId=r["id"])
+                    if set(r["approved"])==set(r["people"]):
+                        for k in r["people"]: usable(s,k)
+                        if r["kind"]=="loan":
+                            delta={r["lender"]:-r["amount"],r["borrower"]:r["amount"]}; move(s,delta)
+                            l={k:r[k] for k in ["id","lender","borrower","amount","total","rate","due","memo"]}|{"remaining":r["total"],"at":now()}
+                            s["loans"][l["id"]]=l
+                            ev(s,id,"loan",r["people"],"貸し借り成立",delta=delta,loanId=l["id"])
+                        else:
+                            move(s,r["delta"])
+                            for k,v in r["results"].items(): s["users"][k][v]+=1
+                            ev(s,id,"match",r["people"],r["game"]+" "+r["memo"],delta=r["delta"],results=r["results"],requestId=r["id"])
+                        r["status"]="approved"
+        elif a=="repay":
+            l=s["loans"].get(d.get("loan")); require(l and l["borrower"]==id,"返済権限がありません。")
+            amt=integer(d.get("amount"),1); require(amt<=l["remaining"],"返済額が残額を超えています。")
+            delta={id:-amt,l["lender"]:amt}; move(s,delta); l["remaining"]-=amt
+            ev(s,id,"repay",[id,l["lender"]],memo or "返済",delta=delta,loanId=l["id"],amount=amt)
+        elif a in ("adjust","freeze","reverse"):
+            require(admin,"管理者権限が必要です。"); require(memo,"理由を入力してください。")
+            if a=="adjust":
+                k=d.get("to"); member(s,k); amt=integer(d.get("amount"),-MAX,MAX); require(amt!=0)
+                move(s,{k:amt}); ev(s,id,"adjust",[k],memo,delta={k:amt})
+            elif a=="freeze":
+                k=d.get("to"); u=member(s,k); require(u["role"]!="admin","管理者は停止できません。"); u["frozen"]=not u["frozen"]
+                ev(s,id,"freeze",[k],("停止: " if u["frozen"] else "解除: ")+memo)
+            else:
+                e=next((x for x in s["events"] if x["id"]==d.get("event")),None)
+                require(e and e["kind"] in ("send","match","adjust","repay","loan") and not e.get("reversed"),"この記録は訂正できません。")
+                if e["kind"]=="loan":
+                    l=s["loans"].get(e["loanId"]); require(l and l["remaining"]==l["total"],"返済済みの貸付は先に返済記録を訂正してください。")
+                    require(not any(x["kind"]=="repay" and x.get("loanId")==l["id"] and not x.get("reversed") for x in s["events"]),"先に返済を訂正してください。")
+                if e["kind"]=="repay":
+                    l=s["loans"].get(e["loanId"]); require(l and l["remaining"]+e["amount"]<=l["total"])
+                delta={k:-v for k,v in e["delta"].items()}; move(s,delta)
+                if e["kind"]=="match":
+                    for k,v in e["results"].items(): s["users"][k][v]-=1
+                elif e["kind"]=="repay": l["remaining"]+=e["amount"]
+                elif e["kind"]=="loan": del s["loans"][l["id"]]
+                e["reversed"]=True
+                ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif a=="password":
+            pw=d.get("newPassword"); old=d.get("password")
+            require(isinstance(old,str) and len(old)<=128 and check_password_hash(me["password"],old),"現在のパスワードが違います。")
+            require(isinstance(pw,str) and 8<=len(pw)<=128,"新しいパスワードは8〜128文字にしてください。")
+            me["password"]=generate_password_hash(pw); ev(s,id,"password",[id],"パスワード変更")
+        else: raise Invalid("不明な操作です。")
+        save(conn,s); return {"ok":True}
+    except Invalid as e: return jsonify(error=str(e)),400
+    except Exception:
+        app.logger.exception("action")
+        return jsonify(error="処理に失敗しました。再度お試しください。"),500
+    finally:
+        if conn: conn.close()
+if __name__=="__main__": app.run(host="0.0.0.0",port=int(os.environ.get("PORT",8080)))
