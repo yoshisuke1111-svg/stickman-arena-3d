@@ -75,7 +75,7 @@ def delete_account(s,actor,target,reason):
     require(not u.get("deleted"),"このアカウントは削除済みです。")
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
-    require(u["balance"]==0,"残高を0円'にしてから削除してください。")
+    require(u["balance"]==0,"残高を0銭にしてから削除してください。")
     r=room_of(s,target)
     if r:
         require(r["phase"]!="playing","対戦が終了してから削除してください。")
@@ -813,14 +813,14 @@ def action():
             lender,borrower=(id,other) if direction=="lend" else (other,id)
             r={"id":uid(),"kind":"loan","actor":id,"people":[id,other],"approved":[id],"status":"pending","at":now(),"lender":lender,"borrower":borrower,"amount":amt,"total":total,"rate":rate,"due":due,"memo":memo}
             s["requests"][r["id"]]=r
-            ev(s,id,"request",r["people"],"貸し借り申請 "+str(amt)+"円'",requestId=r["id"])
+            ev(s,id,"request",r["people"],"貸し借り申請 "+str(amt)+"銭",requestId=r["id"])
         elif a=="match":
             entries=d.get("entries"); require(isinstance(entries,list) and 2<=len(entries)<=20)
             delta={}; results={}
             for ent in entries:
                 require(isinstance(ent,dict)); k=ent.get("id"); usable(s,k); require(k not in delta); delta[k]=integer(ent.get("delta"),-MAX,MAX)
                 result=ent.get("result"); require(result in ("win","loss","draw")); results[k]=result
-            require(id in delta and sum(delta.values())==0,"参加者全員の収支合計を0円'にしてください。")
+            require(id in delta and sum(delta.values())==0,"参加者全員の収支合計を0銭にしてください。")
             game=clean(d.get("game"),50); require(game,"ゲーム名を入力してください。")
             r={"id":uid(),"kind":"match","actor":id,"people":list(delta),"approved":[id],"status":"pending","at":now(),"delta":delta,"results":results,"game":game,"memo":memo}
             s["requests"][r["id"]]=r; ev(s,id,"request",r["people"],game+" の勝敗申請",requestId=r["id"])
