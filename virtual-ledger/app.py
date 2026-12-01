@@ -482,8 +482,98 @@ def gm_view(s):
     return {"users":[{"id":k,"name":u["name"],"luck":game_luck(s,k)} for k,u in s["users"].items() if not u.get("deleted") and not u.get("frozen")],"rooms":rooms}
 def room_of(s,id):
     return next((r for r in s.get("rooms",{}).values() if id in r["players"]),None)
+def sequential_dice(r):
+    return r["game"]=="dice" and r.get("rules",{}).get("diceMode")=="sequential"
+
+def dice_limits(r):
+    # Up to three hifumi penalties (2 each), plus a 5x loss against each opponent.
+    limit=11*r["stake"]*(len(r["players"])-1)
+    return limit,limit
+
+def dice_single_roll(s,r,id):
+    forced=r.get("gmDice",{}).pop(id,None)
+    if forced is not None: return forced
+    generate=lambda: [RNG.randint(1,6) for _ in range(3)]
+    return game_choose(s,id,generate(),generate,dice_rank)
+
+def dice_multiplier(rank):
+    return {6:5,5:3,4:2}.get(rank[0],1)
+
+def dice_settlement(r):
+    people=r["players"]
+    stake=r["stake"]
+    rolls=r.get("rolls",{})
+    ranks={k:((-1,0) if k in r["forfeit"] or not rolls.get(k) else dice_rank(rolls[k][-1])) for k in people}
+    counts={k:sum(dice_rank(d)[0]==0 for d in rolls.get(k,[])) for k in people}
+    normal={k:0 for k in people}
+    penalty={k:0 for k in people}
+    for i,a in enumerate(people):
+        for b in people[i+1:]:
+            if ranks[a]!=ranks[b]:
+                winner,loser=(a,b) if ranks[a]>ranks[b] else (b,a)
+                amount=stake*dice_multiplier(ranks[winner])
+                normal[winner]+=amount
+                normal[loser]-=amount
+            amount=2*stake*(counts[b]-counts[a])
+            penalty[a]+=amount
+            penalty[b]-=amount
+    net={k:normal[k]+penalty[k] for k in people}
+    return ranks,counts,normal,penalty,net
+
+def sequential_dice_finish(s,r,actor):
+    if not all(k in r["done"] for k in r["players"]): return
+    people=list(r["players"])
+    ranks,counts,normal,penalty,net=dice_settlement(r)
+    reserve=r["scoreReserve"]
+    require(sum(net.values())==0 and all(-reserve<=v<=r["scoreMaxGain"] for v in net.values()),"チンチロの精算範囲が正しくありません。")
+    active=[k for k in people if k not in r["forfeit"]]
+    winners=[k for k in active if ranks[k]==max(ranks[x] for x in active)] if active else []
+    outcomes={k:("draw" if len(winners)>1 else "win") if k in winners else "loss" for k in people}
+    r["phase"]="finished"; r["deadline"]=0
+    payout={k:reserve+net[k] for k in people}
+    if any(payout.values()): move(s,payout)
+    rows=[]
+    for k in people:
+        u=s["users"][k]
+        u[outcomes[k]]+=1
+        stats=u.setdefault("roomStats",{}).setdefault("dice",{"win":0,"loss":0,"draw":0})
+        stats[outcomes[k]]+=1
+        rows.append({"id":k,"outcome":outcomes[k],"rank":list(ranks[k]),"rolls":r["rolls"].get(k,[]),"forfeit":k in r["forfeit"],"hifumiCount":counts[k],"hifumiPaid":2*r["stake"]*counts[k]*(len(people)-1),"hifumiReceived":2*r["stake"]*sum(counts[x] for x in people if x!=k),"hifumiNet":penalty[k],"normalNet":normal[k],"net":net[k],"payout":payout[k]})
+    r["result"]={"cancelled":False,"diceSequential":True,"winners":winners,"rows":rows,"base":r["stake"],"reserve":reserve}
+    r["ready"]=[]
+    ev(s,actor,"room_result",people,room_label(r)+" / 倍率別精算",delta=payout,net=net,normal=normal,hifumi=penalty,results=outcomes,room=r["code"],roundId=r["roundId"])
+
+def sequential_dice_action(s,r,id,a,d):
+    if a=="room_timeout":
+        require(time.time()>=r["deadline"],"まだ制限時間内です。")
+        for k in r["players"]:
+            if k not in r["done"]:
+                r["done"].append(k)
+                if not r["rolls"].get(k): r["forfeit"].append(k)
+        sequential_dice_finish(s,r,id)
+        return
+    require(time.time()<r["deadline"],"制限時間が終了しました。時間切れを処理してください。")
+    require(id not in r["done"],"すでに操作を確定しました。")
+    history=r["rolls"].setdefault(id,[])
+    if a=="room_forfeit":
+        r["forfeit"].append(id)
+    elif a=="room_roll":
+        require(len(history)<3,"振れるのは3回までです。")
+        roll=dice_single_roll(s,r,id)
+        history.append(roll)
+        # Each hifumi remains payable even if the player rolls again.
+        if dice_rank(roll)[0]==0:
+            ev(s,id,"dice_hifumi",[id],"ヒフミの支払義務発生（終了時精算）",amount=2*r["stake"]*(len(r["players"])-1),room=r["code"],roundId=r["roundId"])
+        if len(history)<3 and dice_rank(roll)[0]<4: return
+    elif a=="room_dice_keep":
+        require(history,"まずサイコロを振ってください。")
+    else: raise Invalid("不明なチンチロ操作です。")
+    r["done"].append(id)
+    sequential_dice_finish(s,r,id)
+
 def score_limits(r):
     # Maximum loss and gain for any participant in this round.
+    if sequential_dice(r): return dice_limits(r)
     q=r.get("rules",{})
     if not q.get("balanceMode",False): return 0,0
     if r["game"]=="wolf": return q["lossScore"],q["winScore"]
@@ -518,6 +608,8 @@ def settle_scores(s,r,rows,field="score"):
     return delta
 def room_summary(r):
     out={k:r[k] for k in ["code","game","title","host","players","ready","phase","capacity","stake","round","roundId","deadline"]}|{"pot":r["stake"]*len(r["players"]),"done":list(r.get("done",[])),"forfeit":list(r.get("forfeit",[])),"rules":r.get("rules",{}),"step":r.get("step",0)}
+    out["diceSequential"]=sequential_dice(r)
+    if out["diceSequential"]: out["pot"]=dice_limits(r)[0]*len(r["players"])
     out["balanceMode"]=bool(r.get("rules",{}).get("balanceMode",False))
     out["scoreReserve"],out["scoreMaxGain"]=score_limits(r)
     if practice_poker(r):
@@ -552,6 +644,7 @@ def advanced_min(game):
 def advanced_config(d,game):
     balance=d.get("balanceMode",False)
     require(type(balance) is bool,"残高反映の設定が正しくありません。")
+    if game=="dice": return {"diceMode":"sequential"}
     if game=="poker":
         stack=integer(d.get("stack",1000),100,10000)
         ante=integer(d.get("ante",10),0,stack//4)
@@ -966,6 +1059,7 @@ def room_reset(r):
     r["phase"]="lobby"
     r["deadline"]=0
     if r["game"]=="poker": r["stake"]=0; r["rules"]=poker_rules(r)
+    if r["game"]=="dice": r["rules"]={"diceMode":"sequential"}
 def room_refund(s,r,actor,reason):
     people=list(r["players"]); stake=r["stake"]
     r["phase"]="finished"; r["deadline"]=0
@@ -1078,7 +1172,7 @@ def room_action(s,id,a,d,admin,memo):
         require(phase=="lobby","待機中のみ準備できます。")
         require(type(d.get("ready")) is bool,"準備状態が正しくありません。")
         if d["ready"]:
-            stake=r["stake"] if r["game"]=="dice" else score_limits(r)[0]
+            stake=r["stake"] if r["game"]=="dice" and not sequential_dice(r) else score_limits(r)[0]
             if stake: require(s["users"][id]["balance"]>=stake,"対戦に必要な仮想残高が不足しています。最大減点・掛け金を下げるか練習モードを選んでください。")
             if id not in r["ready"]: r["ready"].append(id)
         elif id in r["ready"]: r["ready"].remove(id)
@@ -1096,7 +1190,7 @@ def room_action(s,id,a,d,admin,memo):
         stake=r["stake"]
         require(len(people)>=advanced_min(r["game"]) and set(r["ready"])==set(people),"必要人数以上で全員の準備が必要です。")
         reserve,gain=score_limits(r)
-        balance_mode=bool(r.get("rules",{}).get("balanceMode",False)) and r["game"]!="dice"
+        balance_mode=sequential_dice(r) or (bool(r.get("rules",{}).get("balanceMode",False)) and r["game"]!="dice")
         for k in people:
             u=usable(s,k)
             needed=reserve if balance_mode else stake
@@ -1129,6 +1223,8 @@ def room_action(s,id,a,d,admin,memo):
         else: ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
         return
     require(phase=="playing" and d.get("roundId")==r["roundId"],"対戦が終了したか、更新されています。")
+    if sequential_dice(r):
+        sequential_dice_action(s,r,id,a,d); return
     if r["game"]=="poker" and r.get("pokerMode")=="practice":
         poker_action(s,r,id,a,d); return
     if r["game"]=="shogi":
