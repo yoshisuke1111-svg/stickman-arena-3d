@@ -173,8 +173,44 @@ def game_draw(s,r,id,indices):
         rest=own[len(fixed):]
         if rest: queued[id]=rest
         else: queued.pop(id,None)
+def wolf_slots(n):
+    n=max(4,n)
+    wolves=2 if n>=6 else 1
+    return {"wolf":wolves,"seer":1,"villager":n-wolves-1}
+def wolf_deal(r,people):
+    slots=wolf_slots(len(people))
+    assigned={}
+    # Reservations are single-round; ignore departed players and excess slots after membership changes.
+    for k,role in r.pop("gmRoles",{}).items():
+        if k in people and role in slots and slots[role]>0:
+            assigned[k]=role; slots[role]-=1
+    remaining=[k for k in people if k not in assigned]
+    roles=[role for role,n in slots.items() for _ in range(n)]
+    RNG.shuffle(roles)
+    assigned.update(zip(remaining,roles))
+    return assigned
+def daifugo_strength(hand):
+    ranks=[rank_card(c) for c in hand]
+    return (sum(ranks)+2*sum(c%13==6 for c in hand)+sum(max(0,ranks.count(v)-1) for v in set(ranks)))/len(hand)
+def daifugo_deal(s,people):
+    def sample():
+        deck=list(range(52)); RNG.shuffle(deck)
+        return {k:sorted(deck[i::len(people)],key=lambda c:(rank_card(c),c//13)) for i,k in enumerate(people)}
+    baseline=sample()
+    luck={k:game_luck(s,k) for k in people}
+    mean=sum(luck.values())/len(people)
+    weights={k:v-mean for k,v in luck.items()}
+    spread=max(luck.values())-min(luck.values())
+    if spread==0 or RNG.random()>=min(1,spread/100): return baseline
+    candidates=[baseline]+[sample() for _ in range(1+int(spread/10))]
+    return max(candidates,key=lambda deal:sum(weights[k]*daifugo_strength(deal[k]) for k in people))
 def gm_action(s,actor,a,d,admin):
     require(admin,"管理者権限が必要です。")
+    if a=="gm_luck_all":
+        value=integer(d.get("luck"),-100,100)
+        for u in s["users"].values():
+            if not u.get("deleted") and not u.get("frozen"): u["gameLuck"]=value
+        return
     target=d.get("target")
     require(isinstance(target,str),"対象を選択してください。")
     u=usable(s,target)
@@ -185,6 +221,20 @@ def gm_action(s,actor,a,d,admin):
     code=d.get("code")
     require(isinstance(code,str),"部屋を選択してください。")
     r=s.get("rooms",{}).get(code)
+    if a=="gm_role":
+        require(r and r["game"]=="wolf" and r["phase"]=="lobby" and target in r["players"],"待機中の人狼部屋と参加者を選択してください。")
+        require(d.get("roundId")==r["roundId"],"対戦が更新されました。")
+        role=d.get("role")
+        require(role in ("random","wolf","seer","villager"),"役職を選択してください。")
+        q=r.setdefault("gmRoles",{})
+        for k in list(q):
+            if k not in r["players"]: q.pop(k,None)
+        if role=="random": q.pop(target,None)
+        else:
+            slots=wolf_slots(len(r["players"]))
+            require(sum(v==role for k,v in q.items() if k!=target)<slots[role],"この役職の指定枠がいっぱいです。")
+            q[target]=role
+        return
     require(r and r["phase"]=="playing" and target in r["players"],"進行中の部屋と参加者を選択してください。")
     require(d.get("roundId")==r["roundId"],"対戦が更新されました。")
     require(target not in r.get("done",[]) and target not in r.get("forfeit",[]),"操作済みの参加者です。")
@@ -215,9 +265,11 @@ def gm_action(s,actor,a,d,admin):
 def gm_view(s):
     rooms=[]
     for r in s.get("rooms",{}).values():
-        if r["phase"]!="playing" or r["game"] not in ("poker","dice"): continue
+        if not ((r["phase"]=="playing" and r["game"] in ("poker","dice")) or (r["phase"]=="lobby" and r["game"]=="wolf")): continue
         row={"code":r["code"],"title":r["title"],"game":r["game"],"roundId":r["roundId"],"players":r["players"],"done":r.get("done",[]),"forfeit":r.get("forfeit",[])}
-        if r["game"]=="dice":
+        if r["game"]=="wolf":
+            row.update(roles=r.get("gmRoles",{}),slots=wolf_slots(len(r["players"])))
+        elif r["game"]=="dice":
             row["dice"]=r.get("gmDice",{})
             row["rolled"]=list(r.get("rolls",{}))
         else:
@@ -415,18 +467,15 @@ def wolf_action(s,r,id,a,d):
         r["seerVotes"][id]=target
     else: raise Invalid("不明な人狼操作です。")
     if wolf_ready(r): wolf_phase(s,r,id)
-def advanced_start(r,people):
+def advanced_start(s,r,people):
     r["step"]=0
     if r["game"]=="daifugo":
-        deck=list(range(52)); RNG.shuffle(deck)
-        r["hands"]={k:sorted(deck[i::len(people)],key=lambda c:(rank_card(c),c//13)) for i,k in enumerate(people)}
+        r["hands"]=daifugo_deal(s,people)
         r["ranking"]=[]; r["pile"]=[]; r["passed"]=[]; r["lastPlayer"]=None; r["reversedOrder"]=False
         r["turn"]=next(k for k in people if 40 in r["hands"][k])
         adv_step(r,90)
     else:
-        shuffled=people[:]; RNG.shuffle(shuffled)
-        n=2 if len(people)>=6 else 1
-        r["roles"]={k:("wolf" if i<n else "seer" if i==n else "villager") for i,k in enumerate(shuffled)}
+        r["roles"]=wolf_deal(r,people)
         r["alive"]=people[:]; r["wolfPhase"]="day"; r["day"]=1; r["votes"]={}; r["seerVotes"]={}; r["visions"]={}; r["wolfChat"]=[]; r["lastNote"]=None
         adv_step(r,120)
 def advanced_action(s,r,id,a,d):
@@ -669,7 +718,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -809,7 +858,7 @@ def room_action(s,id,a,d,admin,memo):
         r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
         r.pop("result",None)
         if advanced_game(r):
-            advanced_start(r,people)
+            advanced_start(s,r,people)
         elif r["game"]=="poker":
             poker_start(s,r,id)
         elif r["game"]=="shogi":
@@ -1016,7 +1065,7 @@ def headers(r):
 def home(): return send_from_directory(BASE,"index.html")
 @app.get("/admin")
 def admin_page(): return send_from_directory(BASE,"index.html")
-GM_PAGE = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>LEDGER 管理ツール</title><style>*{box-sizing:border-box}body{margin:0;background:#101e29;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:650px;margin:auto;padding:18px}a{color:#9de4d0}h1{font-size:23px}h2{font-size:18px}section{border:1px solid #405565;border-radius:16px;padding:16px;margin:14px 0;background:#1d303c}label{display:block;margin:12px 0}select,input,button{font:inherit;border:1px solid #526979;border-radius:10px;color:#f2f7fa;background:#152632;min-height:48px;padding:10px;width:100%}button{background:#315044;font-weight:bold;cursor:pointer;touch-action:manipulation}button:active{opacity:.8}button:disabled{opacity:.45}small,p{color:#b9cdd6}#notice{position:sticky;top:0;padding:12px;background:#294b42;border-radius:10px;z-index:1;display:none}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.dice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.danger{background:#492f38}input[type=range]{padding:0;min-height:44px;accent-color:#78cfb8}output{font-size:23px;font-weight:bold;color:#93e0ce}.small{font-size:13px}h2{margin-top:0}#roundControls[hidden],#diceControls[hidden],#cardControls[hidden]{display:none}</style></head><body><main><a href=\"/admin\">← 管理者画面</a><h1>ゲーム管理ツール</h1><div id=\"notice\" role=\"status\"></div><section><h2>参加者ごとの運補正</h2><label>対象<select id=\"account\"></select></label><div>設定値：<output id=\"luckValue\">0</output></div><input id=\"luck\" type=\"range\" min=\"-100\" max=\"100\" value=\"0\" aria-label=\"運補正\"><p class=\"small\">−100〜＋100。0が通常。チンチロとポーカーの配札・交換に適用。</p><div class=\"grid\"><button id=\"saveLuck\">保存</button><button id=\"zeroLuck\">0に戻す</button></div></section><section><h2>進行中の対戦</h2><button id=\"reload\">一覧を更新</button><label>部屋<select id=\"room\"></select></label><div id=\"roundControls\" hidden><label>対象参加者<select id=\"player\"></select></label><p id=\"summary\" class=\"small\"></p><div id=\"diceControls\" hidden><h2>次の出目</h2><div class=\"dice\" id=\"diceInputs\"></div><div id=\"presets\" class=\"grid\" style=\"margin:12px 0\"></div><div class=\"grid\"><button id=\"saveDice\">次の1回に適用</button><button id=\"clearDice\" class=\"danger\">指定解除</button></div></div><div id=\"cardControls\" hidden><h2>次のカード交換</h2><label>未使用カード<select id=\"card\"></select></label><p id=\"queued\" class=\"small\"></p><div class=\"grid\"><button id=\"saveCard\">交換に1枚追加</button><button id=\"clearCard\" class=\"danger\">指定解除</button></div><p class=\"small\">次回交換時に選択した枚数まで消費。残りは次回以降に適用されます。</p></div></div></section><p class=\"small\">ゲーム内の操作専用。現金・景品・外部交換には使用できません。送金と残高の取引記録は従来どおり保存されます。</p></main><script>\nconst $=id=>document.getElementById(id);let data={users:[],rooms:[]},busy=false;\nfunction notice(t){$('notice').textContent=t;$('notice').style.display='block'}\nfunction options(el,items,value){el.replaceChildren();for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}if(items.some(([v])=>String(v)===String(value)))el.value=value}\nfunction person(id){return data.users.find(u=>u.id===id)}\nfunction room(){return data.rooms.find(r=>r.code===$('room').value)}\nfunction face(c){let n=c%13+2;return ({11:'J',12:'Q',13:'K',14:'A'}[n]||n)+['♠','♥','♦','♣'][Math.floor(c/13)]}\nfunction syncLuck(){$('luck').value=person($('account').value)?.luck??0;$('luckValue').value=$('luck').value}\nfunction syncRoom(){let r=room(),old=$('player').value;$('roundControls').hidden=!r;if(!r)return;options($('player'),r.players.filter(k=>person(k)&&!r.done.includes(k)&&!r.forfeit.includes(k)&&!r.rolled?.includes(k)).map(k=>[k,person(k).name]),old);syncPlayer()}\nfunction syncPlayer(){let r=room(),id=$('player').value;if(!r)return;$('diceControls').hidden=r.game!=='dice';$('cardControls').hidden=r.game!=='poker';$('summary').textContent=id?'対象：'+person(id)?.name:'操作可能な参加者はいません';let roll=r.dice?.[id];if(roll)roll.forEach((n,i)=>$('d'+i).value=n);$('summary').textContent+=(roll?' / 予約済み '+roll.join('-'):'');if(r.game==='poker'){options($('card'),(r.free||[]).map(c=>[c,face(c)]),$('card').value);$('queued').textContent='予約：'+((r.cards?.[id]||[]).map(face).join('、')||'なし')+(r.locked?' / 交換終了':'');$('saveCard').disabled=r.locked||!id||!r.free?.length}}\nasync function load(){try{let response=await fetch('/api/admin/game-controls',{cache:'no-store'});let j=await response.json();if(!response.ok)throw Error(j.error||'取得失敗');let old=$('account').value,rc=$('room').value;data=j;options($('account'),j.users.map(u=>[u.id,u.name+'（'+u.luck+'）']),old);options($('room'),j.rooms.map(r=>[r.code,r.title+' / '+r.code]),rc);syncLuck();syncRoom()}catch(e){notice(e.message)}}\nasync function action(action,fields){if(busy)return;busy=true;try{let r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})});let j=await r.json();if(!r.ok)throw Error(j.error||'操作失敗');notice('設定を保存しました');await load()}catch(e){notice(e.message)}finally{busy=false}}\nfunction roundAction(a,extra={}){let r=room(),target=$('player').value;if(!r||!target){notice('部屋と対象を選択してください');return}action(a,{code:r.code,roundId:r.roundId,target,...extra})}\nfor(let i=0;i<3;i++){let e=document.createElement('select');e.id='d'+i;e.setAttribute('aria-label','サイコロ'+(i+1));options(e,Array.from({length:6},(_,j)=>[j+1,j+1]),1);$('diceInputs').append(e)}\nfor(const [label,roll] of [['ピンゾロ',[1,1,1]],['ゾロ目',[6,6,6]],['シゴロ',[4,5,6]],['ヒフミ',[1,2,3]],['目なし',[1,3,5]],['ランダム',null]]){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{let v=roll||Array.from({length:3},()=>Math.floor(Math.random()*6)+1);v.forEach((x,i)=>$('d'+i).value=x)};$('presets').append(b)}\n$('account').onchange=syncLuck;$('luck').oninput=()=>$('luckValue').value=$('luck').value;$('saveLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:Number($('luck').value)});$('zeroLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:0});$('room').onchange=syncRoom;$('player').onchange=syncPlayer;$('reload').onclick=load;$('saveDice').onclick=()=>roundAction('gm_dice',{roll:[0,1,2].map(i=>Number($('d'+i).value))});$('clearDice').onclick=()=>roundAction('gm_dice_clear');$('saveCard').onclick=()=>roundAction('gm_card',{card:Number($('card').value)});$('clearCard').onclick=()=>roundAction('gm_card_clear');load();\n</script></body></html>"
+GM_PAGE = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>LEDGER 管理ツール</title><style>*{box-sizing:border-box}body{margin:0;background:#101e29;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:650px;margin:auto;padding:18px}a{color:#9de4d0}h1{font-size:23px}h2{font-size:18px}section{border:1px solid #405565;border-radius:16px;padding:16px;margin:14px 0;background:#1d303c}label{display:block;margin:12px 0}select,input,button{font:inherit;border:1px solid #526979;border-radius:10px;color:#f2f7fa;background:#152632;min-height:48px;padding:10px;width:100%}button{background:#315044;font-weight:bold;cursor:pointer;touch-action:manipulation}button:active{opacity:.8}button:disabled{opacity:.45}small,p{color:#b9cdd6}#notice{position:sticky;top:0;padding:12px;background:#294b42;border-radius:10px;z-index:1;display:none}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.dice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.danger{background:#492f38}input[type=range]{padding:0;min-height:44px;accent-color:#78cfb8}output{font-size:23px;font-weight:bold;color:#93e0ce}.small{font-size:13px}h2{margin-top:0}#roundControls[hidden],#diceControls[hidden],#cardControls[hidden]{display:none}</style></head><body><main><a href=\"/admin\">← 管理者画面</a><h1>ゲーム管理ツール</h1><div id=\"notice\" role=\"status\"></div><section><h2>参加者ごとの運補正</h2><label>対象<select id=\"account\"></select></label><div>設定値：<output id=\"luckValue\">0</output></div><input id=\"luck\" type=\"range\" min=\"-100\" max=\"100\" value=\"0\" aria-label=\"運補正\"><p class=\"small\">−100〜＋100。0が通常。チンチロ・ポーカー・大富豪のランダム処理に適用。人狼は下の役職指定で設定。</p><div class=\"grid\"><button id=\"saveLuck\">保存</button><button id=\"zeroLuck\">0に戻す</button></div><div class=\"grid\" style=\"margin-top:9px\"><button id=\"allLuck\">全員に適用</button><button id=\"allZero\">全員を0に戻す</button></div></section><section><h2>対戦・役職設定</h2><button id=\"reload\">一覧を更新</button><label>部屋<select id=\"room\"></select></label><div id=\"roundControls\" hidden><label>対象参加者<select id=\"player\"></select></label><p id=\"summary\" class=\"small\"></p><div id=\"diceControls\" hidden><h2>次の出目</h2><div class=\"dice\" id=\"diceInputs\"></div><div id=\"presets\" class=\"grid\" style=\"margin:12px 0\"></div><div class=\"grid\"><button id=\"saveDice\">次の1回に適用</button><button id=\"clearDice\" class=\"danger\">指定解除</button></div></div><div id=\"roleControls\" hidden><h2>次回の役職</h2><p id=\"roleSlots\" class=\"small\"></p><label>役職<select id=\"wolfRole\"><option value=\"random\">ランダム</option><option value=\"villager\">村人</option><option value=\"seer\">占い師</option><option value=\"wolf\">人狼</option></select></label><button id=\"saveRole\">次回に適用</button><p class=\"small\">開始時に配布される1回分の指定。未指定者はランダム。</p></div><div id=\"cardControls\" hidden><h2>次のカード交換</h2><label>未使用カード<select id=\"card\"></select></label><p id=\"queued\" class=\"small\"></p><div class=\"grid\"><button id=\"saveCard\">交換に1枚追加</button><button id=\"clearCard\" class=\"danger\">指定解除</button></div><p class=\"small\">次回交換時に選択した枚数まで消費。残りは次回以降に適用されます。</p></div></div></section><p class=\"small\">ゲーム内の操作専用。現金・景品・外部交換には使用できません。送金と残高の取引記録は従来どおり保存されます。</p></main><script>\nconst $=id=>document.getElementById(id);let data={users:[],rooms:[]},busy=false;\nfunction notice(t){$('notice').textContent=t;$('notice').style.display='block'}\nfunction options(el,items,value){el.replaceChildren();for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}if(items.some(([v])=>String(v)===String(value)))el.value=value}\nfunction person(id){return data.users.find(u=>u.id===id)}\nfunction room(){return data.rooms.find(r=>r.code===$('room').value)}\nfunction face(c){let n=c%13+2;return ({11:'J',12:'Q',13:'K',14:'A'}[n]||n)+['♠','♥','♦','♣'][Math.floor(c/13)]}\nfunction syncLuck(){$('luck').value=person($('account').value)?.luck??0;$('luckValue').value=$('luck').value}\nfunction syncRoom(){let r=room(),old=$('player').value;$('roundControls').hidden=!r;if(!r)return;options($('player'),r.players.filter(k=>person(k)&&!r.done.includes(k)&&!r.forfeit.includes(k)&&!r.rolled?.includes(k)).map(k=>[k,person(k).name]),old);syncPlayer()}\nfunction syncPlayer(){let r=room(),id=$('player').value;if(!r)return;$('diceControls').hidden=r.game!=='dice';$('cardControls').hidden=r.game!=='poker';$('roleControls').hidden=r.game!=='wolf';$('summary').textContent=id?'対象：'+person(id)?.name:'操作可能な参加者はいません';let roll=r.dice?.[id];if(roll)roll.forEach((n,i)=>$('d'+i).value=n);$('summary').textContent+=(roll?' / 予約済み '+roll.join('-'):'');if(r.game==='wolf'){$('wolfRole').value=r.roles?.[id]||'random';$('roleSlots').textContent='役職枠：人狼 '+r.slots.wolf+' / 占い師 '+r.slots.seer+' / 村人 '+r.slots.villager;$('saveRole').disabled=!id}if(r.game==='poker'){options($('card'),(r.free||[]).map(c=>[c,face(c)]),$('card').value);$('queued').textContent='予約：'+((r.cards?.[id]||[]).map(face).join('、')||'なし')+(r.locked?' / 交換終了':'');$('saveCard').disabled=r.locked||!id||!r.free?.length}}\nasync function load(){try{let response=await fetch('/api/admin/game-controls',{cache:'no-store'});let j=await response.json();if(!response.ok)throw Error(j.error||'取得失敗');let old=$('account').value,rc=$('room').value;data=j;options($('account'),j.users.map(u=>[u.id,u.name+'（'+u.luck+'）']),old);options($('room'),j.rooms.map(r=>[r.code,r.title+' / '+r.code]),rc);syncLuck();syncRoom()}catch(e){notice(e.message)}}\nasync function action(action,fields){if(busy)return;busy=true;try{let r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})});let j=await r.json();if(!r.ok)throw Error(j.error||'操作失敗');notice('設定を保存しました');await load()}catch(e){notice(e.message)}finally{busy=false}}\nfunction roundAction(a,extra={}){let r=room(),target=$('player').value;if(!r||!target){notice('部屋と対象を選択してください');return}action(a,{code:r.code,roundId:r.roundId,target,...extra})}\nfor(let i=0;i<3;i++){let e=document.createElement('select');e.id='d'+i;e.setAttribute('aria-label','サイコロ'+(i+1));options(e,Array.from({length:6},(_,j)=>[j+1,j+1]),1);$('diceInputs').append(e)}\nfor(const [label,roll] of [['ピンゾロ',[1,1,1]],['ゾロ目',[6,6,6]],['シゴロ',[4,5,6]],['ヒフミ',[1,2,3]],['目なし',[1,3,5]],['ランダム',null]]){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{let v=roll||Array.from({length:3},()=>Math.floor(Math.random()*6)+1);v.forEach((x,i)=>$('d'+i).value=x)};$('presets').append(b)}\n$('account').onchange=syncLuck;$('luck').oninput=()=>$('luckValue').value=$('luck').value;$('saveLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:Number($('luck').value)});$('zeroLuck').onclick=()=>action('gm_luck',{target:$('account').value,luck:0});$('allLuck').onclick=()=>{if(confirm('全参加者に同じ運補正を設定しますか？'))action('gm_luck_all',{luck:Number($('luck').value)})};$('allZero').onclick=()=>{if(confirm('全参加者の運補正を0に戻しますか？'))action('gm_luck_all',{luck:0})};$('saveRole').onclick=()=>roundAction('gm_role',{role:$('wolfRole').value});$('room').onchange=syncRoom;$('player').onchange=syncPlayer;$('reload').onclick=load;$('saveDice').onclick=()=>roundAction('gm_dice',{roll:[0,1,2].map(i=>Number($('d'+i).value))});$('clearDice').onclick=()=>roundAction('gm_dice_clear');$('saveCard').onclick=()=>roundAction('gm_card',{card:Number($('card').value)});$('clearCard').onclick=()=>roundAction('gm_card_clear');load();\n</script></body></html>"
 @app.get("/admin/game-controls")
 @app.get("/api/admin/game-controls")
 def gm_page():
