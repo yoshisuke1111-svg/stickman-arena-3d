@@ -48,16 +48,19 @@ def ev(s,actor,kind,people,detail,**extra):
     e={"id":uid(),"at":now(),"actor":actor,"kind":kind,"people":list(dict.fromkeys(people)),"detail":detail,**extra}
     s["events"].append(e)
     return e
-def move(s,delta):
+def move(s,delta,allow_debt=False,settlement=False):
     for k,v in delta.items():
         u=member(s,k)
         require(not u.get("deleted"),"削除済みアカウントは決済できません。")
         if v==0: continue
-        require(u["balance"]+v>=0,"残高が不足しています。必要な銭を確認してください。")
+        if v<0 and not allow_debt:
+            require(u["balance"]+v>=0,"残高が不足しています。必要な銭を確認してください。")
+            require(settlement or not outgoing_locked(s,k),"対戦中の送金・報酬確保・返済は終了後に行ってください。")
+        require(u["balance"]+v>=-MAX,"残高の下限を超えます。")
         require(u["balance"]+v+payout_headroom(s,k)+task_headroom(s,k)<=MAX,"残高と対戦・依頼の受取予定額が上限を超えます。")
     for k,v in delta.items(): s["users"][k]["balance"]+=v
 def usable(s,id):
-    u=member(s,id); require(not u.get("deleted"),"このアカウントは削除済みです。"); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
+    u=member(s,id); require(not u.get("deleted"),"このアカウントは削除済みです。"); require(not u.get("frozen"),"このアカウントは停止中です。"); require(not u.get("pendingApproval"),"管理者の登録承認をお待ちください。"); return u
 def tasks(s):
     return s.setdefault("tasks",{})
 
@@ -265,6 +268,8 @@ def delete_account(s,actor,target,reason,admin_cleanup=False):
     require(not u.get("deleted"),"このアカウントは削除済みです。")
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
+    require(u["balance"]>=0,"マイナス残高を解消してから削除してください。")
+    require(not outgoing_locked(s,target),"精算前の対戦を終了してから削除してください。")
     task_cleanup(s,actor,target,admin_cleanup)
     r=room_of(s,target)
     if not admin_cleanup:
@@ -530,8 +535,9 @@ def sequential_dice_finish(s,r,actor):
     winners=[k for k in active if ranks[k]==max(ranks[x] for x in active)] if active else []
     outcomes={k:("draw" if len(winners)>1 else "win") if k in winners else "loss" for k in people}
     r["phase"]="finished"; r["deadline"]=0
-    payout={k:reserve+net[k] for k in people}
-    if any(payout.values()): move(s,payout)
+    escrow=round_escrow(r)
+    payout={k:escrow+net[k] for k in people}
+    if any(payout.values()): move(s,payout,allow_debt=True,settlement=True)
     rows=[]
     for k in people:
         u=s["users"][k]
@@ -539,7 +545,7 @@ def sequential_dice_finish(s,r,actor):
         stats=u.setdefault("roomStats",{}).setdefault("dice",{"win":0,"loss":0,"draw":0})
         stats[outcomes[k]]+=1
         rows.append({"id":k,"outcome":outcomes[k],"rank":list(ranks[k]),"rolls":r["rolls"].get(k,[]),"forfeit":k in r["forfeit"],"hifumiCount":counts[k],"hifumiPaid":2*r["stake"]*counts[k]*(len(people)-1),"hifumiReceived":2*r["stake"]*sum(counts[x] for x in people if x!=k),"hifumiNet":penalty[k],"normalNet":normal[k],"net":net[k],"payout":payout[k]})
-    r["result"]={"cancelled":False,"diceSequential":True,"winners":winners,"rows":rows,"base":r["stake"],"reserve":reserve}
+    r["result"]={"cancelled":False,"diceSequential":True,"winners":winners,"rows":rows,"base":r["stake"],"reserve":escrow}
     r["ready"]=[]
     ev(s,actor,"room_result",people,room_label(r)+" / 倍率別精算",delta=payout,net=net,normal=normal,hifumi=penalty,results=outcomes,room=r["code"],roundId=r["roundId"])
 
@@ -588,11 +594,66 @@ def score_limits(r):
         return n,n*(len(r["players"])-1)
     return 0,0
 
+def round_entry(r):
+    loss,gain=score_limits(r)
+    if r["game"]=="dice": return r["stake"]
+    if r["game"]=="poker" and (loss or gain): return min(loss,max(1,r.get("rules",{}).get("ante",10)))
+    return loss or int(gain>0)
+
+def round_escrow(r):
+    return r.get("scoreEscrow",r.get("scoreReserve",r["stake"]))
+
+def outgoing_locked(s,id):
+    r=room_of(s,id)
+    return bool(r and r["phase"]=="playing" and r.get("scoreEscrow",r.get("scoreReserve",0))<r.get("scoreReserve",0))
+
+def review_accounts(s):
+    # Heuristic alerts, never automatic accusations or penalties.
+    users=s["users"]
+    today=datetime.datetime.now(datetime.timezone.utc)
+    cutoff=(today-datetime.timedelta(hours=24)).isoformat()
+    week=(today-datetime.timedelta(days=7)).isoformat()
+    created={e["actor"]:e["at"] for e in s["events"] if e["kind"]=="register"}
+    gains={}; incoming={}; opponents={}
+    for e in s["events"]:
+        if e.get("reversed"): continue
+        at=e.get("at",""); kind=e["kind"]
+        if at<week: continue
+        if kind=="room_result":
+            changes=e.get("net",{})
+        elif kind in ("send","task_reward","task_escrow","task_refund","loan","repay"):
+            changes=e.get("delta",{})
+        else: continue
+        for k,v in changes.items():
+            if at>=cutoff: gains[k]=gains.get(k,0)+v
+            if v<=0: continue
+            if kind=="send":
+                others=[j for j,w in changes.items() if w<0 and created.get(j,"")>=week]
+                incoming.setdefault(k,set()).update(others)
+            elif kind=="room_result":
+                for j,w in changes.items():
+                    if w<0:
+                        counts=opponents.setdefault(k,{})
+                        counts[j]=counts.get(j,0)+1
+    result=[]
+    for k,u in users.items():
+        if u.get("deleted"): continue
+        flags=[]; balance=u["balance"]; growth=gains.get(k,0)
+        if balance<0: flags.append({"kind":"negative","text":"マイナス残高 "+str(balance)+"銭"})
+        if growth>=1000 and growth>=max(1,balance-growth):
+            flags.append({"kind":"growth","text":"24時間の取引・対戦による純増 "+str(growth)+"銭"})
+        fresh=len(incoming.get(k,set()))
+        if fresh>=2: flags.append({"kind":"transfers","text":"7日以内に作成された "+str(fresh)+"アカウントから送金"})
+        repeated=[(j,n) for j,n in opponents.get(k,{}).items() if n>=3 and j in users and users[j]["balance"]<0]
+        for j,n in repeated[:5]: flags.append({"kind":"repeat","text":"現在マイナスの "+users[j]["name"]+" から7日間に "+str(n)+"回の対戦利益"})
+        if flags: result.append({"id":k,"name":u["name"],"balance":balance,"growth":growth,"flags":flags})
+    return sorted(result,key=lambda x:(x["balance"]>=0,-len(x["flags"]),x["balance"]))
+
 def payout_headroom(s,id):
     r=room_of(s,id)
     if not r or r["phase"]!="playing": return 0
     if "scoreReserve" in r:
-        return r["scoreReserve"]+r["scoreMaxGain"]
+        return round_escrow(r)+r["scoreMaxGain"]
     return r["stake"]*len(r["players"])
 
 def settle_scores(s,r,rows,field="score"):
@@ -603,7 +664,7 @@ def settle_scores(s,r,rows,field="score"):
     require(set(delta)==set(r["players"]),"対戦結果の参加者が一致しません。")
     require(all(-reserve<=v<=gain for v in delta.values()),"対戦結果が設定範囲を超えています。")
     require(r["phase"]=="finished","終了した対戦のみ決済できます。")
-    move(s,{k:reserve+v for k,v in delta.items()})
+    move(s,{k:round_escrow(r)+v for k,v in delta.items()},allow_debt=True,settlement=True)
     for x in rows: x["balanceDelta"]=delta[x["id"]]
     return delta
 def room_summary(r):
@@ -612,6 +673,9 @@ def room_summary(r):
     if out["diceSequential"]: out["pot"]=dice_limits(r)[0]*len(r["players"])
     out["balanceMode"]=bool(r.get("rules",{}).get("balanceMode",False))
     out["scoreReserve"],out["scoreMaxGain"]=score_limits(r)
+    out["entryAmount"]=round_entry(r)
+    out["escrowAmount"]=round_escrow(r) if r["phase"]=="playing" else round_entry(r)
+    if out["diceSequential"]: out["pot"]=out["escrowAmount"]*len(r["players"])
     if practice_poker(r):
         out.update(practicePoker=True,stake=0,rules=poker_rules(r))
         if r["phase"]=="playing": out["poker"]=poker_public(r)
@@ -696,7 +760,7 @@ def advanced_finish(s,r,actor,ranking=None,team=None):
         u[row["outcome"]]+=1
     net=settle_scores(s,r,rows)
     r["result"]={"cancelled":False,"winners":winners,"rows":rows,"scoresOnly":True,"team":team,"balanceApplied":net is not None}
-    ev(s,actor,"room_result",people,room_label(r)+" / 対戦終了"+("（残高反映）" if net is not None else "（練習）"),results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"],**({"delta":{k:r["scoreReserve"]+v for k,v in net.items()},"net":net} if net is not None else {}))
+    ev(s,actor,"room_result",people,room_label(r)+" / 対戦終了"+("（残高反映）" if net is not None else "（練習）"),results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"],**({"delta":{k:round_escrow(r)+v for k,v in net.items()},"net":net} if net is not None else {}))
 def adv_step(r,seconds):
     r["step"]=r.get("step",0)+1
     r["deadline"]=int(time.time())+seconds
@@ -886,7 +950,7 @@ def poker_finish(s,r,actor):
     r.pop("deck",None)
     net=settle_scores(s,r,rows,"net")
     r["result"]["balanceApplied"]=net is not None
-    ev(s,actor,"room_result",people,"ポーカー / "+("残高反映" if net is not None else "練習対戦終了"),results=outcomes,chips={k:payout[k]-paid[k] for k in people},room=r["code"],roundId=r["roundId"],**({"delta":{k:r["scoreReserve"]+v for k,v in net.items()},"net":net} if net is not None else {}))
+    ev(s,actor,"room_result",people,"ポーカー / "+("残高反映" if net is not None else "練習対戦終了"),results=outcomes,chips={k:payout[k]-paid[k] for k in people},room=r["code"],roundId=r["roundId"],**({"delta":{k:round_escrow(r)+v for k,v in net.items()},"net":net} if net is not None else {}))
 def poker_begin_stage(s,r,actor,stage):
     active=poker_live(r)
     if len(active)<=1: poker_finish(s,r,actor); return
@@ -1007,7 +1071,7 @@ def duel_finish(s,r,actor,winner=None,reason="対戦終了"):
     r.update(phase="finished",deadline=0,done=list(people),ready=[],result=z)
     net=settle_scores(s,r,rows)
     z["balanceApplied"]=net is not None
-    ev(s,actor,"room_result",people,room_label(r)+" / "+reason,results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"],**({"delta":{k:r["scoreReserve"]+v for k,v in net.items()},"net":net} if net is not None else {}))
+    ev(s,actor,"room_result",people,room_label(r)+" / "+reason,results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"],**({"delta":{k:round_escrow(r)+v for k,v in net.items()},"net":net} if net is not None else {}))
 def shogi_board(r):
     b=shogi.Board()
     for usi in r["shogiMoves"]: b.push_usi(usi)
@@ -1053,7 +1117,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain","scoreEscrow"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -1063,7 +1127,7 @@ def room_reset(r):
 def room_refund(s,r,actor,reason):
     people=list(r["players"]); stake=r["stake"]
     r["phase"]="finished"; r["deadline"]=0
-    refund=r.get("scoreReserve",stake)
+    refund=round_escrow(r)
     delta={k:refund for k in people}
     if refund: move(s,delta)
     r["result"]={"cancelled":True,"reason":reason,"rows":[],"winners":[]}
@@ -1172,8 +1236,8 @@ def room_action(s,id,a,d,admin,memo):
         require(phase=="lobby","待機中のみ準備できます。")
         require(type(d.get("ready")) is bool,"準備状態が正しくありません。")
         if d["ready"]:
-            stake=r["stake"] if r["game"]=="dice" and not sequential_dice(r) else score_limits(r)[0]
-            if stake: require(s["users"][id]["balance"]>=stake,"対戦に必要な仮想残高が不足しています。最大減点・掛け金を下げるか練習モードを選んでください。")
+            stake=round_entry(r)
+            if stake: require(s["users"][id]["balance"]>=stake,"有償対戦には基準額以上の残高が必要です。マイナス残高では参加できません。")
             if id not in r["ready"]: r["ready"].append(id)
         elif id in r["ready"]: r["ready"].remove(id)
         return
@@ -1191,18 +1255,20 @@ def room_action(s,id,a,d,admin,memo):
         require(len(people)>=advanced_min(r["game"]) and set(r["ready"])==set(people),"必要人数以上で全員の準備が必要です。")
         reserve,gain=score_limits(r)
         balance_mode=sequential_dice(r) or (bool(r.get("rules",{}).get("balanceMode",False)) and r["game"]!="dice")
+        entry=round_entry(r)
+        escrow=min(entry,reserve) if balance_mode else stake
         for k in people:
             u=usable(s,k)
-            needed=reserve if balance_mode else stake
+            needed=entry
             maximum_gain=gain if balance_mode else stake*(len(people)-1)
             if needed:
                 require(u["balance"]>=needed,u["name"]+" の残高が最大減点・掛け金に足りません。設定を下げるか練習モードにしてください。")
             if maximum_gain:
                 require(u["balance"]+task_headroom(s,k)+maximum_gain<=MAX,u["name"]+" の最大受取額が残高上限を超えます。設定を下げてください。")
-        delta={k:-(reserve if balance_mode else stake) for k in people}
+        delta={k:-escrow for k in people}
         if any(delta.values()): move(s,delta)
-        r.pop("scoreReserve",None); r.pop("scoreMaxGain",None)
-        if balance_mode: r.update(scoreReserve=reserve,scoreMaxGain=gain)
+        r.pop("scoreReserve",None); r.pop("scoreMaxGain",None); r.pop("scoreEscrow",None)
+        if balance_mode: r.update(scoreReserve=reserve,scoreMaxGain=gain,scoreEscrow=escrow)
         r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
         r.pop("result",None)
         if advanced_game(r):
@@ -1218,7 +1284,7 @@ def room_action(s,id,a,d,admin,memo):
         else:
             r["board"]=[None]*9
             r["turn"]=people[(r["round"]-1)%2]
-        if balance_mode: ev(s,id,"room_stake",people,room_label(r)+" / 最大減点分の確保",delta=delta,room=r["code"],roundId=r["roundId"])
+        if balance_mode: ev(s,id,"room_stake",people,room_label(r)+" / 基準額の確保",delta=delta,room=r["code"],roundId=r["roundId"])
         elif advanced_game(r) or r["game"] in ("poker","shogi","rps","ttt"): ev(s,id,"room_start",people,room_label(r)+" / 練習対戦開始",room=r["code"],roundId=r["roundId"])
         else: ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
         return
@@ -1276,7 +1342,7 @@ def room_action(s,id,a,d,admin,memo):
 
 def publicuser(s,id):
     u=s["users"][id]; lent,debt=loanstats(s,id)
-    return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt,"deleted":bool(u.get("deleted")),"deletedAt":u.get("deletedAt")}
+    return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt,"deleted":bool(u.get("deleted")),"deletedAt":u.get("deletedAt"),"pendingApproval":bool(u.get("pendingApproval"))}
 def chat_general():
     return {"code":"GENERAL","title":"全体チャット","owner":None,"public":True,"members":[],"messages":[],"closed":False,"created":"","last":""}
 def chat_rooms(s):
@@ -1399,6 +1465,7 @@ def view(s,id):
     return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False)),"policyVersion":u.get("policyVersion","")},"policyVersion":POLICY_VERSION,"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "tasks":task_view(s,id,admin),
     "adminFeedback":feedback_view(s) if admin else [],
+    "adminReview":review_accounts(s) if admin else [],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1485,6 +1552,7 @@ def state():
         if id not in s["users"] or s["users"][id]["frozen"] or s["users"][id].get("deleted"):
             session.clear()
             return {"loggedIn":False,"needsAdmin":not any(u["role"]=="admin" for u in s["users"].values()),"policyVersion":POLICY_VERSION}
+        if s["users"][id].get("pendingApproval"): return {"loggedIn":True,"pendingApproval":True,"me":publicuser(s,id)}
         return {"loggedIn":True,**view(s,id)}
     except Exception:
         app.logger.exception("state")
@@ -1567,7 +1635,7 @@ def action():
                 if a=="setup":
                     require(SETUP and isinstance(d.get("code"),str) and hmac.compare_digest(SETUP,d["code"]) and not any(u["role"]=="admin" for u in s["users"].values()),"管理者登録コードが無効です。")
                 id=uid()
-                s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"win":0,"loss":0,"draw":0}
+                s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"pendingApproval":a!="setup","win":0,"loss":0,"draw":0}
                 if d.get("policyVersion")==POLICY_VERSION and type(d.get("trainingAllowed")) is bool:
                     s["users"][id].update(policyVersion=POLICY_VERSION,policyAcceptedAt=now(),trainingConsent=d["trainingAllowed"])
                 ev(s,id,"register",[id],"アカウント作成")
@@ -1577,7 +1645,13 @@ def action():
         admin=me["role"]=="admin"
         memo=clean(d.get("memo"),200)
         require(a not in ("loan","match"),"新規の貸し借り・手動勝敗登録は終了しました。送金をご利用ください。")
-        if a=="send":
+        if a=="approve_registration":
+            require(admin,"管理者権限が必要です。")
+            target=d.get("to"); u=member(s,target)
+            require(u.get("pendingApproval") and not u.get("deleted") and not u.get("frozen"),"承認待ちのアカウントを選択してください。")
+            u["pendingApproval"]=False
+            ev(s,id,"registration_approved",[target],"アカウント登録承認")
+        elif a=="send":
             to=d.get("to")
             if "recipient" in d:
                 recipient=d.get("recipient")
