@@ -477,7 +477,8 @@ def poker_action(s,r,id,a,d):
     if stage=="repeat" and a=="room_poker_close":
         require(not r.get("pokerLocked",False) and r["pokerHigh"]==0,"ベットがある場合はコールしてください。")
         r["pokerLocked"]=True
-        poker_finish(s,r,id)
+        r["pokerPending"]=[k for k in poker_live(r) if k!=id]
+        poker_continue(s,r,id)
         return
     if a=="room_forfeit":
         r["forfeit"].append(id)
@@ -492,7 +493,12 @@ def poker_action(s,r,id,a,d):
         elif a=="room_poker_call":
             require(high>bet and high<=limit,"コールできません。")
             r["pokerPaid"][id]+=high-bet; r["pokerBet"][id]=high
-            if stage=="repeat": r["pokerLocked"]=True
+            if stage=="repeat" and not r.get("pokerLocked",False):
+                r["pokerLocked"]=True
+                # Give every other active player a final opportunity, even if they acted before the first call.
+                r["pokerPending"]=[k for k in poker_live(r) if k!=id]
+                poker_continue(s,r,id)
+                return
         elif a=="room_poker_raise":
             target=integer(d.get("target"),high+1,limit)
             increase=target-high
