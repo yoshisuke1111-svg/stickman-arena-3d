@@ -84,6 +84,11 @@ def delete_account(s,actor,target,reason):
         if target in r["people"] and r["status"]=="pending":
             r["status"]="cancelled"
             ev(s,actor,"cancel",r["people"],"アカウント削除に伴う申請取消",requestId=r["id"])
+    for c in s.get("chatRooms",{}).values():
+        if target in c["members"]: c["members"].remove(target)
+        if c["owner"]==target:
+            c["owner"]=c["members"][0] if c["members"] else None
+            if c["owner"] is None: c["closed"]=True
     u["deleted"]=True
     u["deletedAt"]=now()
     u["frozen"]=True
@@ -304,10 +309,94 @@ def room_action(s,id,a,d,admin,memo):
 def publicuser(s,id):
     u=s["users"][id]; lent,debt=loanstats(s,id)
     return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt,"deleted":bool(u.get("deleted")),"deletedAt":u.get("deletedAt")}
+def chat_general():
+    return {"code":"GENERAL","title":"全体チャット","owner":None,"public":True,"members":[],"messages":[],"closed":False,"created":"","last":""}
+def chat_rooms(s):
+    rooms=s.setdefault("chatRooms",{})
+    if "GENERAL" not in rooms: rooms["GENERAL"]=chat_general()
+    return rooms
+def chat_allowed(r,id):
+    return r["code"]=="GENERAL" or id in r["members"]
+def chat_summary(r,id):
+    return {k:r[k] for k in ("code","title","owner","public","closed","created","last")}|{"joined":chat_allowed(r,id),"memberCount":len(r["members"]) if r["code"]!="GENERAL" else None,"messageCount":len(r["messages"])}
+def chat_view(s,id):
+    rooms=chat_rooms(s)
+    return [chat_summary(r,id) for r in rooms.values() if not r["closed"] and (r["public"] or chat_allowed(r,id))]
+def chat_messages(s,id,code):
+    r=chat_rooms(s).get(code)
+    require(r,"チャット部屋が見つかりません。")
+    admin=member(s,id)["role"]=="admin"
+    require(admin or (not r["closed"] and chat_allowed(r,id)),"チャット部屋に参加してください。")
+    messages=[]
+    for m in r["messages"][-200:]:
+        item={k:v for k,v in m.items() if k!="text" or not m.get("removed")}
+        if m.get("removed"): item["text"]="（削除されたメッセージ）"
+        messages.append(item)
+    return {"room":chat_summary(r,id),"messages":messages,"members":r["members"] if r["code"]!="GENERAL" else []}
+def chat_action(s,id,a,d,admin,memo):
+    rooms=chat_rooms(s)
+    if a=="chat_create":
+        title=d.get("title")
+        require(isinstance(title,str) and 1<=len(title.strip())<=40,"部屋名は1〜40文字にしてください。")
+        public=d.get("public")
+        require(type(public) is bool,"公開設定が正しくありません。")
+        require(sum(1 for r in rooms.values() if not r["closed"])<100,"チャット部屋の上限に達しています。")
+        require(sum(1 for r in rooms.values() if r["owner"]==id and not r["closed"])<10,"作成できる部屋は10個までです。")
+        while True:
+            code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+            if code not in rooms: break
+        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[],"closed":False,"created":now(),"last":now()}
+        ev(s,id,"chat_create",[id],"チャット部屋作成: "+title.strip(),chat=code)
+        return {"chatCode":code}
+    code=clean(d.get("code"),12).upper()
+    r=rooms.get(code)
+    require(r,"チャット部屋が見つかりません。")
+    if a=="chat_close":
+        require(code!="GENERAL","全体チャットは閉鎖できません。")
+        require(admin or r["owner"]==id,"部屋主または管理者のみ閉鎖できます。")
+        require(not r["closed"],"閉鎖済みです。")
+        r["closed"]=True
+        ev(s,id,"chat_close",[id],"チャット部屋閉鎖: "+r["title"]+((" / "+memo) if memo else ""),chat=code)
+        return {}
+    if a=="chat_remove":
+        m=next((x for x in r["messages"] if x["id"]==d.get("message")),None)
+        require(m and not m.get("removed"),"メッセージが見つかりません。")
+        require(admin or (not r["closed"] and chat_allowed(r,id) and (r["owner"]==id or m["sender"]==id)),"削除権限がありません。")
+        m["removed"]=True
+        m["text"]=""
+        ev(s,id,"chat_remove",[id,m["sender"]],"チャットメッセージ削除",chat=code,messageId=m["id"])
+        return {}
+    require(not r["closed"],"この部屋は閉鎖されています。")
+    if a=="chat_join":
+        if code!="GENERAL" and id not in r["members"]:
+            require(len(r["members"])<100,"定員に達しています。")
+            r["members"].append(id)
+            ev(s,id,"chat_join",[id],"チャット部屋参加: "+r["title"],chat=code)
+        return {"chatCode":code}
+    require(chat_allowed(r,id),"チャット部屋に参加してください。")
+    if a=="chat_leave":
+        require(code!="GENERAL","全体チャットは退出操作不要です。")
+        require(r["owner"]!=id,"部屋主は部屋を閉鎖してください。")
+        r["members"].remove(id)
+        ev(s,id,"chat_leave",[id],"チャット部屋退出: "+r["title"],chat=code)
+    elif a=="chat_send":
+        text=d.get("text")
+        require(isinstance(text,str) and 1<=len(text.strip())<=1000,"メッセージは1〜1000文字にしてください。")
+        text=text.strip()
+        recent=member(s,id).get("lastChat",0)
+        require(time.time()-recent>=0.6,"連続送信は少し間隔を空けてください。")
+        member(s,id)["lastChat"]=time.time()
+        r["messages"].append({"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":text,"at":now(),"removed":False})
+        r["messages"]=r["messages"][-200:]
+        r["last"]=now()
+    else:
+        raise Invalid("不明なチャット操作です。")
+    return {}
+
 def view(s,id):
     admin=s["users"][id]["role"]=="admin"
     u=s["users"][id]
-    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    return {"me":publicuser(s,id),"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if admin or id in e["people"]][-500:][::-1],
@@ -341,6 +430,22 @@ def state():
     except Exception:
         app.logger.exception("state")
         return jsonify(error="データベースに接続できません。"),503
+    finally:
+        if conn: conn.close()
+@app.get("/api/chat/<code>")
+def chat_read(code):
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        require(id in s["users"],"ログインしてください。")
+        usable(s,id)
+        return chat_messages(s,id,code.upper())
+    except Invalid as e:
+        return jsonify(error=str(e)),403
+    except Exception:
+        app.logger.exception("chat_read")
+        return jsonify(error="チャットを取得できません。"),503
     finally:
         if conn: conn.close()
 @app.post("/api/action")
@@ -475,6 +580,10 @@ def action():
                 elif e["kind"]=="loan": del s["loans"][l["id"]]
                 e["reversed"]=True
                 ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif isinstance(a,str) and a.startswith("chat_"):
+            extra=chat_action(s,id,a,d,admin,memo)
+            save(conn,s)
+            return {"ok":True,**extra}
         elif isinstance(a,str) and a.startswith("room_"):
             room_action(s,id,a,d,admin,memo)
         elif a=="password":
