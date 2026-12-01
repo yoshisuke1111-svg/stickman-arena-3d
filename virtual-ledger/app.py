@@ -54,10 +54,170 @@ def move(s,delta):
         require(not u.get("deleted"),"削除済みアカウントは決済できません。")
         if v==0: continue
         require(u["balance"]+v>=0,"残高が不足しています。必要な銭を確認してください。")
-        require(u["balance"]+v+payout_headroom(s,k)<=MAX,"受取後の残高と対戦中の受取予定額が上限を超えます。")
+        require(u["balance"]+v+payout_headroom(s,k)+task_headroom(s,k)<=MAX,"残高と対戦・依頼の受取予定額が上限を超えます。")
     for k,v in delta.items(): s["users"][k]["balance"]+=v
 def usable(s,id):
     u=member(s,id); require(not u.get("deleted"),"このアカウントは削除済みです。"); require(not u.get("frozen"),"このアカウントは停止中です。"); return u
+def tasks(s):
+    return s.setdefault("tasks",{})
+
+TASK_ACTIVE=("open","claimed","submitted")
+
+def task_headroom(s,id):
+    total=0
+    for t in s.get("tasks",{}).values():
+        if t["official"]:
+            if t["submissions"].get(id,{}).get("status")=="submitted": total+=t["reward"]
+        elif t["status"] in TASK_ACTIVE:
+            if t["owner"]==id: total+=t["reward"]
+            if t.get("worker")==id: total+=t["reward"]
+    return total
+
+def task_can_receive(s,id,reward):
+    u=usable(s,id)
+    require(u["balance"]+payout_headroom(s,id)+task_headroom(s,id)+reward<=MAX,"報酬を受け取ると残高上限を超えます。")
+
+def task_text(x,n,label):
+    require(isinstance(x,str) and 1<=len(x.strip())<=n,label+"は1〜"+str(n)+"文字で入力してください。")
+    return x.strip()
+
+def task_cancel_player(s,t,actor,reason):
+    require(not t["official"] and t["status"] in TASK_ACTIVE,"終了済みの依頼です。")
+    t["status"]="cancelled"; t["reason"]=reason
+    people=[t["owner"]]+([t["worker"]] if t.get("worker") else [])
+    move(s,{t["owner"]:t["reward"]})
+    ev(s,actor,"task_refund",people,"依頼取消・返金: "+t["title"]+" / "+reason,delta={t["owner"]:t["reward"]},taskId=t["id"])
+
+def task_cleanup(s,actor,target,force):
+    for t in tasks(s).values():
+        if t["official"]:
+            sub=t["submissions"].get(target)
+            if sub and sub["status"]=="submitted":
+                if not force: raise Invalid("確認待ちの公式課題を取り下げてから削除してください。")
+                sub.update(status="rejected",reason="アカウント削除")
+        elif t["status"] in TASK_ACTIVE:
+            if t["owner"]==target:
+                require(force,"募集中・進行中の依頼を終了してから削除してください。")
+                task_cancel_player(s,t,actor,"依頼者アカウント削除")
+            elif t.get("worker")==target:
+                require(force,"担当中の依頼から辞退してから削除してください。")
+                t.update(status="open",worker=None,submission="",reason="担当者アカウント削除")
+                ev(s,actor,"task_update",[t["owner"],target],"担当者削除により再募集: "+t["title"],taskId=t["id"])
+
+def task_view(s,id,admin):
+    out=[]
+    for t in reversed(list(tasks(s).values())):
+        official=t["official"]
+        if official:
+            own=t["submissions"].get(id)
+            if not admin and t["status"]!="open" and not own: continue
+            item={k:t[k] for k in ("id","title","body","reward","official","status","at")}
+            item["mine"]=own
+            if admin: item["submissions"]=[{"user":k,"name":member(s,k)["name"],**v} for k,v in t["submissions"].items()]
+        else:
+            involved=id in (t["owner"],t.get("worker"))
+            if not admin and not involved and t["status"]!="open": continue
+            item={k:t[k] for k in ("id","title","body","reward","official","status","at","owner")}
+            item["ownerName"]=member(s,t["owner"])["name"]
+            item["mineOwner"]=id==t["owner"]
+            item["mineWorker"]=id==t.get("worker")
+            if admin or involved:
+                item["worker"]=t.get("worker")
+                item["workerName"]=member(s,t["worker"])["name"] if t.get("worker") else ""
+                item["submission"]=t.get("submission","")
+                item["reason"]=t.get("reason","")
+        out.append(item)
+    return out
+
+def task_action(s,id,a,d,admin):
+    store=tasks(s)
+    if a=="task_create":
+        official=d.get("official",False)
+        require(type(official) is bool and (not official or admin),"公式課題の作成には管理者権限が必要です。")
+        title=task_text(d.get("title"),80,"タイトル")
+        body=task_text(d.get("body"),3000,"課題・依頼内容")
+        reward=integer(d.get("reward"),1,1000000)
+        require(len(store)<1000,"依頼・課題の保存上限に達しました。")
+        require(sum(t["official"]==official and t["owner"]==id and t["status"] in TASK_ACTIVE for t in store.values())<(100 if official else 10),"公開中の課題・依頼の上限に達しました。")
+        key=uid()
+        if not official: move(s,{id:-reward})
+        store[key]={"id":key,"official":official,"owner":id,"title":title,"body":body,"reward":reward,"status":"open","at":now(),"submissions":{},"worker":None,"submission":"","reason":""}
+        ev(s,id,"task_create" if official else "task_escrow",[id],("公式課題: " if official else "依頼募集・報酬確保: ")+title,taskId=key,**({} if official else {"delta":{id:-reward}}))
+        return
+    key=d.get("task")
+    require(isinstance(key,str) and key in store,"課題・依頼が見つかりません。")
+    t=store[key]; reward=t["reward"]; owner=t["owner"]
+    reason=clean(d.get("reason"),300)
+    if t["official"]:
+        if a=="task_close":
+            require(admin and t["status"]=="open","公式課題を終了できません。")
+            t["status"]="closed"
+            ev(s,id,"task_update",[id],"公式課題の募集終了: "+t["title"],taskId=key)
+            return
+        if a=="task_submit":
+            require(id!=owner and t["status"]=="open","提出できる公式課題ではありません。")
+            old=t["submissions"].get(id,{})
+            require(old.get("status") not in ("submitted","approved"),"確認待ち、または報酬受取済みです。")
+            require(len(t["submissions"])<500 or id in t["submissions"],"提出人数の上限です。")
+            require(old.get("attempts",0)<20,"再提出回数の上限に達しました。")
+            answer=task_text(d.get("answer"),3000,"回答")
+            task_can_receive(s,id,reward)
+            t["submissions"][id]={"answer":answer,"status":"submitted","at":now(),"attempts":old.get("attempts",0)+1}
+            ev(s,id,"task_update",[id,owner],"公式課題提出: "+t["title"],taskId=key)
+            return
+        if a=="task_withdraw":
+            sub=t["submissions"].get(id)
+            require(sub and sub["status"]=="submitted","取り下げる回答がありません。")
+            sub.update(status="rejected",reason="本人による取り下げ")
+            ev(s,id,"task_update",[id,owner],"公式課題の提出取り下げ: "+t["title"],taskId=key)
+            return
+        require(admin and a in ("task_approve","task_return"),"公式課題の確認権限がありません。")
+        who=d.get("user")
+        require(isinstance(who,str),"提出者が正しくありません。")
+        sub=t["submissions"].get(who)
+        require(sub and sub["status"]=="submitted","この回答は確認済みです。")
+        if a=="task_approve":
+            usable(s,who)
+            sub.update(status="approved",reason=reason)
+            move(s,{who:reward})
+            ev(s,id,"task_reward",[who,owner],"公式課題の報酬: "+t["title"],delta={who:reward},taskId=key)
+        else:
+            require(reason,"差し戻し理由を入力してください。")
+            sub.update(status="rejected",reason=reason)
+            ev(s,id,"task_update",[who,owner],"公式課題差し戻し: "+t["title"]+" / "+reason,taskId=key)
+        return
+    worker=t.get("worker")
+    if a=="task_claim":
+        require(t["status"]=="open" and id!=owner,"引き受けられる依頼ではありません。")
+        usable(s,owner); task_can_receive(s,id,reward)
+        require(sum(not x["official"] and x.get("worker")==id and x["status"] in ("claimed","submitted") for x in store.values())<5,"担当中の依頼は5件までです。")
+        t.update(worker=id,status="claimed",reason="",submission="")
+        ev(s,id,"task_update",[id,owner],"依頼引受: "+t["title"],taskId=key)
+    elif a=="task_submit":
+        require(t["status"]=="claimed" and worker==id,"担当中の依頼だけ提出できます。")
+        t.update(submission=task_text(d.get("answer"),3000,"提出内容"),status="submitted",reason="")
+        ev(s,id,"task_update",[id,owner],"依頼完了報告: "+t["title"],taskId=key)
+    elif a=="task_withdraw":
+        require(t["status"] in ("claimed","submitted") and worker==id,"担当中の依頼ではありません。")
+        t.update(worker=None,status="open",submission="",reason="担当者辞退")
+        ev(s,id,"task_update",[id,owner],"依頼辞退・再募集: "+t["title"],taskId=key)
+    elif a=="task_cancel":
+        require(admin or (id==owner and t["status"]=="open"),"担当者がいる依頼は管理者への相談が必要です。")
+        require(reason,"取消理由を入力してください。")
+        task_cancel_player(s,t,id,reason)
+    elif a in ("task_approve","task_return"):
+        require((admin or id==owner) and t["status"]=="submitted" and worker and worker!=id,"提出の確認権限がありません。")
+        if a=="task_approve":
+            usable(s,worker)
+            t.update(status="done",reason=reason)
+            move(s,{worker:reward})
+            ev(s,id,"task_reward",[owner,worker],"依頼報酬: "+t["title"],delta={worker:reward},taskId=key)
+        else:
+            require(reason,"差し戻し理由を入力してください。")
+            t.update(status="claimed",reason=reason)
+            ev(s,id,"task_update",[owner,worker],"依頼差し戻し: "+t["title"]+" / "+reason,taskId=key)
+    else: raise Invalid("不明な依頼操作です。")
+
 def loanstats(s,id):
     lent=sum(l["remaining"] for l in s["loans"].values() if l["lender"]==id)
     debt=sum(l["remaining"] for l in s["loans"].values() if l["borrower"]==id)
@@ -79,6 +239,7 @@ def delete_account(s,actor,target,reason,admin_cleanup=False):
     require(not u.get("deleted"),"このアカウントは削除済みです。")
     lent,debt=loanstats(s,target)
     require(lent==0 and debt==0,"未返済の貸付・借入を精算してから削除してください。")
+    task_cleanup(s,actor,target,admin_cleanup)
     r=room_of(s,target)
     if not admin_cleanup:
         require(u["balance"]==0,"残高を0銭にしてから削除してください。")
@@ -917,7 +1078,7 @@ def room_action(s,id,a,d,admin,memo):
             if needed:
                 require(u["balance"]>=needed,u["name"]+" の残高が最大減点・掛け金に足りません。設定を下げるか練習モードにしてください。")
             if maximum_gain:
-                require(u["balance"]+maximum_gain<=MAX,u["name"]+" の最大受取額が残高上限を超えます。設定を下げてください。")
+                require(u["balance"]+task_headroom(s,k)+maximum_gain<=MAX,u["name"]+" の最大受取額が残高上限を超えます。設定を下げてください。")
         delta={k:-(reserve if balance_mode else stake) for k in people}
         if any(delta.values()): move(s,delta)
         r.pop("scoreReserve",None); r.pop("scoreMaxGain",None)
@@ -1114,6 +1275,7 @@ def view(s,id):
         for l in s["loans"].values():
             if id in (l["lender"],l["borrower"]): related.update((l["lender"],l["borrower"]))
     return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False)),"policyVersion":u.get("policyVersion","")},"policyVersion":POLICY_VERSION,"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    "tasks":task_view(s,id,admin),
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1392,6 +1554,8 @@ def action():
                 elif e["kind"]=="loan": del s["loans"][l["id"]]
                 e["reversed"]=True
                 ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif isinstance(a,str) and a.startswith("task_"):
+            task_action(s,id,a,d,admin)
         elif isinstance(a,str) and a.startswith("gm_"):
             gm_action(s,id,a,d,admin)
         elif isinstance(a,str) and a.startswith("chat_"):
