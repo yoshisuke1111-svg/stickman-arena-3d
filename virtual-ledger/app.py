@@ -14,6 +14,7 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True, SESS
 DB=os.environ.get("DATABASE_URL","")
 SETUP=os.environ.get("ADMIN_SETUP_CODE","")
 MAX=10**12
+RNG=secrets.SystemRandom()
 BASE=os.path.dirname(os.path.abspath(__file__))
 attempts=defaultdict(deque)
 class Invalid(Exception): pass
@@ -56,12 +57,55 @@ def loanstats(s,id):
     lent=sum(l["remaining"] for l in s["loans"].values() if l["lender"]==id)
     debt=sum(l["remaining"] for l in s["loans"].values() if l["borrower"]==id)
     return lent,debt
+def poker_rank(hand):
+    ranks=[c%13+2 for c in hand]
+    suits=[c//13 for c in hand]
+    counts={r:ranks.count(r) for r in set(ranks)}
+    groups=sorted(((n,r) for r,n in counts.items()),reverse=True)
+    straight=5 if set(ranks)=={14,2,3,4,5} else max(ranks) if len(counts)==5 and max(ranks)-min(ranks)==4 else 0
+    flush=len(set(suits))==1
+    if straight and flush: return (8,straight)
+    if groups[0][0]==4: return (7,groups[0][1],groups[1][1])
+    if groups[0][0]==3 and groups[1][0]==2: return (6,groups[0][1],groups[1][1])
+    if flush: return (5,*sorted(ranks,reverse=True))
+    if straight: return (4,straight)
+    if groups[0][0]==3: return (3,groups[0][1],*sorted((r for r in ranks if counts[r]==1),reverse=True))
+    if groups[0][0]==2 and groups[1][0]==2: return (2,groups[0][1],groups[1][1],groups[2][1])
+    if groups[0][0]==2: return (1,groups[0][1],*sorted((r for r in ranks if counts[r]==1),reverse=True))
+    return (0,*sorted(ranks,reverse=True))
+def dice_rank(d):
+    a,b,c=sorted(d)
+    if a==c: return (6,0) if a==1 else (5,a)
+    if [a,b,c]==[4,5,6]: return (4,0)
+    if a==b: return (3,c)
+    if b==c: return (3,a)
+    if [a,b,c]==[1,2,3]: return (0,0)
+    return (1,0)
+def dice_turn():
+    rolls=[]
+    for _ in range(3):
+        d=[RNG.randint(1,6) for _ in range(3)]
+        rolls.append(d)
+        if dice_rank(d)[0]!=1: break
+    return rolls
+def practice_finish(s,id,game,own,cpu,rank,extra):
+    a,b=rank(own),rank(cpu)
+    outcome="win" if a>b else "loss" if a<b else "draw"
+    u=s["users"][id]
+    stats=u.setdefault("practice",{}).setdefault(game,{"win":0,"loss":0,"draw":0})
+    stats[outcome]+=1
+    u[outcome]+=1
+    result={"game":game,"outcome":outcome,"own":own,"cpu":cpu,"ownRank":a[0],"cpuRank":b[0],**extra}
+    u["lastPractice"]=result
+    ev(s,id,"practice",[id],("ポーカー" if game=="poker" else "チンチロ")+" / CPU対戦 / "+{"win":"勝ち","loss":"負け","draw":"引き分け"}[outcome],results={id:outcome},practice=result)
 def publicuser(s,id):
     u=s["users"][id]; lent,debt=loanstats(s,id)
     return {k:u[k] for k in ["id","name","balance","role","frozen","win","loss","draw"]}|{"lent":lent,"debt":debt,"net":u["balance"]+lent-debt}
 def view(s,id):
     admin=s["users"][id]["role"]=="admin"
-    return {"me":publicuser(s,id),"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and u["id"]!=id],
+    u=s["users"][id]
+    pending=u.get("poker")
+    return {"me":publicuser(s,id),"practice":u.get("practice",{}),"lastPractice":u.get("lastPractice"),"poker": {"hand":pending["hand"]} if pending else None,"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if not u["frozen"] and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if admin or id in e["people"]][-500:][::-1],
@@ -77,6 +121,8 @@ def headers(r):
     return r
 @app.get("/")
 def home(): return send_from_directory(BASE,"index.html")
+@app.get("/admin")
+def admin_page(): return send_from_directory(BASE,"index.html")
 @app.get("/health")
 def health(): return {"running":True,"databaseConfigured":bool(DB)}
 @app.get("/api/state")
@@ -211,6 +257,26 @@ def action():
                 elif e["kind"]=="loan": del s["loans"][l["id"]]
                 e["reversed"]=True
                 ev(s,id,"reverse",e["people"],"訂正: "+memo,delta=delta,reverses=e["id"])
+        elif a=="practice_poker_start":
+            require(not me.get("poker"),"先に進行中のゲームを終了してください。")
+            deck=list(range(52)); RNG.shuffle(deck)
+            me["poker"]={"hand":deck[:5],"cpu":deck[5:10],"deck":deck[10:]}
+            ev(s,id,"practice_start",[id],"ポーカー練習開始")
+        elif a=="practice_poker_draw":
+            p=me.get("poker"); require(p,"先にゲームを開始してください。")
+            chosen=d.get("discard")
+            require(isinstance(chosen,list) and all(type(x) is int and 0<=x<5 for x in chosen) and len(set(chosen))==len(chosen),"カード選択が正しくありません。")
+            hand=p["hand"][:]; cpu=p["cpu"][:]; deck=p["deck"][:]
+            for i in chosen: hand[i]=deck.pop()
+            ranks=[c%13 for c in cpu]
+            if poker_rank(cpu)[0]<4:
+                for i,r in enumerate(ranks):
+                    if ranks.count(r)==1: cpu[i]=deck.pop()
+            practice_finish(s,id,"poker",hand,cpu,poker_rank,{})
+            del me["poker"]
+        elif a=="practice_dice":
+            own,cpu=dice_turn(),dice_turn()
+            practice_finish(s,id,"dice",own[-1],cpu[-1],dice_rank,{"ownRolls":own,"cpuRolls":cpu})
         elif a=="password":
             pw=d.get("newPassword"); old=d.get("password")
             require(isinstance(old,str) and len(old)<=128 and check_password_hash(me["password"],old),"現在のパスワードが違います。")
