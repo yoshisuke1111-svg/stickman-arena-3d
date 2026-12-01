@@ -15,6 +15,7 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True, SESS
 DB=os.environ.get("DATABASE_URL","")
 SETUP=os.environ.get("ADMIN_SETUP_CODE","")
 MAX=10**12
+POLICY_VERSION='2026-12-01-v1'
 RNG=secrets.SystemRandom()
 BASE=os.path.dirname(os.path.abspath(__file__))
 attempts=defaultdict(deque)
@@ -956,7 +957,7 @@ def chat_messages(s,id,code):
     require(admin or (not r["closed"] and chat_allowed(r,id)),"チャット部屋に参加してください。")
     messages=[]
     for m in r["messages"][-200:]:
-        item={k:v for k,v in m.items() if k!="trainingOK" and (k!="text" or not m.get("removed"))}
+        item={k:v for k,v in m.items() if k not in ("trainingOK","trainingVersion") and (k!="text" or not m.get("removed"))}
         if m.get("removed"): item["text"]="（削除されたメッセージ）"
         messages.append(item)
     return {"room":chat_summary(r,id),"messages":messages,"members":[k for k in r["members"] if k in s["users"] and not s["users"][k].get("deleted")] if admin else [],"roster":roster(s) if admin else []}
@@ -977,7 +978,7 @@ def chat_action(s,id,a,d,admin,memo):
             code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
             if code not in rooms: break
         stamp=now()
-        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[{"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":first.strip(),"at":stamp,"removed":False,"trainingOK":bool(public and member(s,id).get("trainingConsent",False))}],"closed":False,"created":stamp,"last":stamp}
+        rooms[code]={"code":code,"title":title.strip(),"owner":id,"public":public,"members":[id],"messages":[{"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":first.strip(),"at":stamp,"removed":False,"trainingOK":bool(public and member(s,id).get("policyVersion")==POLICY_VERSION and member(s,id).get("trainingConsent",False)),"trainingVersion":POLICY_VERSION}],"closed":False,"created":stamp,"last":stamp}
         if not public: rooms[code]["keyHash"]=generate_password_hash(key.strip())
         ev(s,id,"chat_create",[id],"チャット部屋作成: "+title.strip(),chat=code)
         return {"chatCode":code}
@@ -1027,7 +1028,7 @@ def chat_action(s,id,a,d,admin,memo):
         recent=member(s,id).get("lastChat",0)
         require(time.time()-recent>=0.6,"連続送信は少し間隔を空けてください。")
         member(s,id)["lastChat"]=time.time()
-        r["messages"].append({"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":text,"at":now(),"removed":False,"trainingOK":bool(r["public"] and not r.get("keyHash") and member(s,id).get("trainingConsent",False))})
+        r["messages"].append({"id":uid(),"sender":id,"senderName":member(s,id)["name"],"text":text,"at":now(),"removed":False,"trainingOK":bool(r["public"] and not r.get("keyHash") and member(s,id).get("policyVersion")==POLICY_VERSION and member(s,id).get("trainingConsent",False)),"trainingVersion":POLICY_VERSION})
         r["messages"]=r["messages"][-200:]
         r["last"]=now()
     else:
@@ -1049,7 +1050,7 @@ def view(s,id):
             if id in r["people"]: related.update(r["people"]); related.add(r["actor"])
         for l in s["loans"].values():
             if id in (l["lender"],l["borrower"]): related.update((l["lender"],l["borrower"]))
-    return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False))},"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
+    return {"me":publicuser(s,id)|{"trainingConsent":bool(u.get("trainingConsent",False)),"policyVersion":u.get("policyVersion","")},"policyVersion":POLICY_VERSION,"room":room_view(s,id),"roomStats":u.get("roomStats",{}),"chats":chat_view(s,id),"roster":roster(s) if admin else [],"adminChats":[chat_summary(r,id) for r in chat_rooms(s).values()] if admin else [],"adminRooms":[room_summary(r) for r in s.get("rooms",{}).values()] if admin else [],"members":[{"id":u["id"],"name":u["name"]} for u in s["users"].values() if admin and not u["frozen"] and not u.get("deleted") and u["id"]!=id],
     "requests":[r for r in s["requests"].values() if admin or id in r["people"]][::-1],
     "loans":[l for l in s["loans"].values() if admin or id in (l["lender"],l["borrower"])][::-1],
     "events":[e for e in s["events"] if (admin or id in e["people"]) and e["kind"] not in ("login","logout")][-500:][::-1],
@@ -1102,7 +1103,7 @@ def training_export():
             block=[]; speakers={}
             for m in r["messages"]:
                 u=s["users"].get(m["sender"],{})
-                if not m.get("trainingOK") or not u.get("trainingConsent") or u.get("deleted") or m.get("removed") or not m.get("text"):
+                if m.get("trainingVersion")!=POLICY_VERSION or u.get("policyVersion")!=POLICY_VERSION or not m.get("trainingOK") or not u.get("trainingConsent") or u.get("deleted") or m.get("removed") or not m.get("text"):
                     if block: blocks.append({"messages":block})
                     block=[]; speakers={}
                     continue
@@ -1118,6 +1119,12 @@ def training_export():
         return jsonify(error="書き出しに失敗しました。"),503
     finally:
         if conn: conn.close()
+TERMS_PAGE = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>利用規約</title><style>*{box-sizing:border-box}body{margin:0;background:#101d28;color:#ecf2f6;font:16px/1.8 system-ui,sans-serif}main{max-width:740px;margin:auto;padding:24px 20px 48px}a{color:#8de2c6}h1{font-size:25px}h2{font-size:18px;margin-top:28px}small{color:#bacad5}section{border:1px solid #405765;background:#1b2e3b;padding:15px;border-radius:12px;margin:18px 0}button{font:inherit;background:#285849;color:#fff;border:1px solid #638f7e;border-radius:8px;padding:10px 16px;min-height:44px}#status{color:#a5ded0}</style></head><body><main><a href=\"/\">← ゲームセンター</a><h1>利用規約</h1><small>制定：2026年12月1日</small><h2>1. サービスの目的</h2><p>本サイトは仲間同士のゲーム、交流及び会話AIの研究・開発を目的とした娯楽サービスです。</p><h2>2. ゲーム内通貨「銭」</h2><p>銭、対戦チップ及びスコアは本サイト内だけで使用する架空の数値です。現実の通貨、暗号資産、預金、金銭債権その他の換金可能な財産を表すものではありません。現金での購入、換金、景品との交換、サイト外の金銭の支払いや受領、対戦結果に基づく現実の精算を禁止します。現実の金銭を賭けないでください。</p><h2>3. ゲーム・アカウントの管理</h2><p>運営者はゲームの内容、進行、設定、判定及びゲーム内通貨を運営上必要に応じて調整することがあります。不具合、迷惑行為や不正な登録がある場合は利用制限、対戦の中止、アカウントの停止や削除を行う場合があります。対戦結果やデータの永久保存を保証するものではありません。</p><h2>4. 禁止事項</h2><p>他者への嫌がらせ、なりすまし、大量のアカウント作成、無断アクセス、他人の個人情報や秘密の投稿、法令に反する行為を禁止します。</p><h2>5. チャットの取扱い</h2><p>公開チャットの発言は、本人が利用目的を確認し許可した場合、会話AIの研究・開発・学習・評価に利用されることがあります。詳しくは<a href=\"/privacy\">プライバシーポリシー</a>をご確認ください。学習への協力を希望しない場合もゲームやチャットを利用できます。</p><h2>6. 規約の変更・お問い合わせ</h2><p>利用目的等の重要な変更はサイト上で案内し、必要に応じて改めて確認を求めます。お問い合わせはサイト運営者にご連絡ください。</p></main></body></html>"
+PRIVACY_PAGE = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>プライバシーポリシー</title><style>*{box-sizing:border-box}body{margin:0;background:#101d28;color:#ecf2f6;font:16px/1.8 system-ui,sans-serif}main{max-width:740px;margin:auto;padding:24px 20px 48px}a{color:#8de2c6}h1{font-size:25px}h2{font-size:18px;margin-top:28px}small{color:#bacad5}section{border:1px solid #405765;background:#1b2e3b;padding:15px;border-radius:12px;margin:18px 0}button{font:inherit;background:#285849;color:#fff;border:1px solid #638f7e;border-radius:8px;padding:10px 16px;min-height:44px}#status{color:#a5ded0}</style></head><body><main><a href=\"/\">← ゲームセンター</a><h1>プライバシーポリシー</h1><small>制定：2026年12月1日</small><h2>1. 取得する情報と利用目的</h2><p>登録名、認証用情報、利用記録、ゲームの結果、ゲーム内通貨の記録、チャットの発言を、認証、ゲームの提供、通信、障害対応、迷惑行為の防止及び管理に使用します。管理者は運営上必要な範囲でチャットを確認できます。</p><h2>2. AIの研究・学習への利用</h2><p>利用規約・本ポリシーを確認して学習への協力を許可した利用者について、許可後に公開チャットへ投稿した発言を、会話AIの開発、学習及び評価用のデータとして利用することがあります。鍵付きチャット、同意前の発言、削除された発言、許可のない発言は対象外です。</p><p>学習用の出力ではアカウントID、登録名、部屋名、投稿日時を除きます。ただし本文に書いた個人情報は含まれる可能性があります。本名、住所、電話番号、学校名、パスワード、他者の個人情報などは投稿しないでください。外部サービスにデータを提供して学習を行う場合は、必要な説明と手続きを別途行います。</p><h2>3. 保存とアクセス</h2><p>通常のチャットは各部屋の直近200件を保持する仕組みです。運営記録は管理や不具合対応に必要な期間保持される場合があります。学習用の出力は管理者の認証を必要とします。学習への協力は任意で、撤回後は今後の出力対象から除外します。既に出力したデータや学習済みモデルから完全に除去できない場合があります。</p><h2>4. 利用の停止・問い合わせ</h2><p>学習への協力を停止したい場合はログインした状態で以下のボタンを使用できます。情報の確認、訂正、削除、学習データに関する問い合わせはサイト運営者へご連絡ください。</p><section><button id=\"stop\">AI学習への協力を停止する</button><p id=\"status\" role=\"status\"></p></section><script>document.getElementById('stop').onclick=async()=>{const e=document.getElementById('status');try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'training_consent',allowed:false})});const j=await r.json();e.textContent=r.ok?'今後の学習用出力から除外しました。':j.error||'ログインしてください。'}catch(x){e.textContent='通信に失敗しました。'}}</script></main></body></html>"
+@app.get("/terms")
+def terms_page(): return make_response(TERMS_PAGE,200,{"Content-Type":"text/html; charset=utf-8"})
+@app.get("/privacy")
+def privacy_page(): return make_response(PRIVACY_PAGE,200,{"Content-Type":"text/html; charset=utf-8"})
 @app.get("/health")
 def health(): return {"running":True,"databaseConfigured":bool(DB)}
 @app.get("/api/state")
@@ -1129,7 +1136,7 @@ def state():
         id=session.get("id")
         if id not in s["users"] or s["users"][id]["frozen"] or s["users"][id].get("deleted"):
             session.clear()
-            return {"loggedIn":False,"needsAdmin":not any(u["role"]=="admin" for u in s["users"].values())}
+            return {"loggedIn":False,"needsAdmin":not any(u["role"]=="admin" for u in s["users"].values()),"policyVersion":POLICY_VERSION}
         return {"loggedIn":True,**view(s,id)}
     except Exception:
         app.logger.exception("state")
@@ -1213,6 +1220,8 @@ def action():
                     require(SETUP and isinstance(d.get("code"),str) and hmac.compare_digest(SETUP,d["code"]) and not any(u["role"]=="admin" for u in s["users"].values()),"管理者登録コードが無効です。")
                 id=uid()
                 s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"win":0,"loss":0,"draw":0}
+                if d.get("policyVersion")==POLICY_VERSION and type(d.get("trainingAllowed")) is bool:
+                    s["users"][id].update(policyVersion=POLICY_VERSION,policyAcceptedAt=now(),trainingConsent=d["trainingAllowed"])
                 ev(s,id,"register",[id],"アカウント作成")
             session.clear(); session["id"]=id; session.permanent=True
             ev(s,id,"login",[id],"ログイン"); save(conn,s); return {"ok":True}
@@ -1328,6 +1337,18 @@ def action():
             return {"ok":True,**extra}
         elif isinstance(a,str) and a.startswith("room_"):
             room_action(s,id,a,d,admin,memo)
+        elif a=="accept_policy":
+            require(d.get("version")==POLICY_VERSION,"最新版の利用規約を確認してください。")
+            allowed=d.get("trainingAllowed")
+            require(type(allowed) is bool,"利用目的の選択が正しくありません。")
+            me["policyVersion"]=POLICY_VERSION
+            me["policyAcceptedAt"]=now()
+            require(not allowed or me.get("policyVersion")==POLICY_VERSION,"最新版の利用規約を確認してください。")
+            me["trainingConsent"]=allowed
+            if not allowed:
+                for chat in chat_rooms(s).values():
+                    for m in chat["messages"]:
+                        if m["sender"]==id: m.pop("trainingOK",None)
         elif a=="training_consent":
             allowed=d.get("allowed")
             require(type(allowed) is bool,"設定値が正しくありません。")
