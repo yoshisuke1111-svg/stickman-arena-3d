@@ -168,7 +168,9 @@ def advanced_config(d,game):
         stack=integer(d.get("stack",1000),100,10000)
         ante=integer(d.get("ante",10),0,stack//4)
         minbet=integer(d.get("minBet",20),1,stack//2)
-        return {"stack":stack,"ante":ante,"minBet":minbet}
+        drawmode=d.get("drawMode","repeat")
+        require(drawmode in ("single","repeat"),"交換ルールを選択してください。")
+        return {"stack":stack,"ante":ante,"minBet":minbet,"drawMode":drawmode}
     if game in ("rps","ttt","shogi"):
         rules={"duelScore":integer(d.get("duelScore",0),0,1000)}
         if game=="shogi": rules["turnSeconds"]=integer(d.get("turnSeconds",120),30,600)
@@ -373,13 +375,13 @@ def room_leave(s,r,id):
 def practice_poker(r):
     return r["game"]=="poker" and (r.get("pokerMode")=="practice" or r["phase"]=="lobby")
 def poker_rules(r):
-    return {"stack":1000,"ante":10,"minBet":20}|r.get("rules",{})
+    return {"stack":1000,"ante":10,"minBet":20,"drawMode":"single"}|r.get("rules",{})
 def poker_live(r):
     return [k for k in r["players"] if k not in r["forfeit"]]
 def poker_limit(r,k):
     return poker_rules(r)["stack"]-r["pokerPaid"][k]+r["pokerBet"][k]
 def poker_public(r):
-    return {"stage":r["pokerStage"],"turn":r["turn"],"paid":r["pokerPaid"],"bets":r["pokerBet"],"high":r["pokerHigh"],"minRaise":r["pokerRaise"],"pending":r["pokerPending"],"stack":poker_rules(r)["stack"],"pot":sum(r["pokerPaid"].values())}
+    return {"stage":r["pokerStage"],"turn":r["turn"],"paid":r["pokerPaid"],"bets":r["pokerBet"],"high":r["pokerHigh"],"minRaise":r["pokerRaise"],"pending":r["pokerPending"],"stack":poker_rules(r)["stack"],"pot":sum(r["pokerPaid"].values()),"exchangeOpen":r.get("pokerStage")=="repeat" and not r.get("pokerLocked",False),"exchanged":bool(r.get("pokerExchanged",False)),"exchangeCounts":r.get("pokerExchangeCounts",{})}
 def poker_finish(s,r,actor):
     active=poker_live(r); people=r["players"]
     if not active:
@@ -411,7 +413,7 @@ def poker_begin_stage(s,r,actor,stage):
     r["pokerBet"]={k:0 for k in r["players"]}
     r["pokerHigh"]=0
     r["pokerRaise"]=poker_rules(r)["minBet"]
-    if stage!="draw" and not any(r["pokerPaid"][k]<poker_rules(r)["stack"] for k in active):
+    if stage not in ("draw","repeat") and not any(r["pokerPaid"][k]<poker_rules(r)["stack"] for k in active):
         if stage=="bet1": poker_begin_stage(s,r,actor,"draw")
         else: poker_finish(s,r,actor)
         return
@@ -424,11 +426,18 @@ def poker_continue(s,r,actor):
     r["pokerPending"]=pending
     if not pending:
         stage=r["pokerStage"]
+        if stage=="repeat" and not r.get("pokerLocked",False):
+            r["pokerPending"]=list(active)
+            r["turn"]=next_player(r,actor,active)
+            r["pokerExchanged"]=False
+            adv_step(r,90)
+            return
         if stage=="bet1": poker_begin_stage(s,r,actor,"draw")
         elif stage=="draw": poker_begin_stage(s,r,actor,"bet2")
         else: poker_finish(s,r,actor)
         return
     r["turn"]=next_player(r,actor,pending)
+    r["pokerExchanged"]=False
     adv_step(r,90)
 def poker_start(s,r,actor):
     people=r["players"]; rules=poker_rules(r)
@@ -438,7 +447,8 @@ def poker_start(s,r,actor):
     r["pokerPaid"]={k:rules["ante"] for k in people}
     r["pokerDealer"]=people[(r["round"]-1)%len(people)]
     r["step"]=0
-    poker_begin_stage(s,r,actor,"bet1")
+    r["pokerLocked"]=False; r["pokerExchanged"]=False; r["pokerDiscard"]=[]; r["pokerExchangeCounts"]={k:0 for k in people}
+    poker_begin_stage(s,r,actor,"repeat" if rules["drawMode"]=="repeat" else "bet1")
 def poker_action(s,r,id,a,d):
     require(d.get("step")==r.get("step"),"進行状況が変わりました。更新してください。")
     actor=r["turn"]
@@ -449,6 +459,26 @@ def poker_action(s,r,id,a,d):
     require(time.time()<r["deadline"],"時間切れです。")
     require(id==actor and id in r["pokerPending"] and id in poker_live(r),"あなたの手番ではありません。")
     stage=r["pokerStage"]
+    if stage=="repeat" and a=="room_draw":
+        require(not r.get("pokerLocked",False) and not r.get("pokerExchanged",False),"交換は締め切られたか、この手番で交換済みです。")
+        chosen=d.get("discard")
+        require(isinstance(chosen,list) and 1<=len(chosen)<=3 and all(type(i) is int and 0<=i<5 for i in chosen) and len(set(chosen))==len(chosen),"1〜3枚を選んでください。")
+        old=[r["hands"][id][i] for i in chosen]
+        discard=r.setdefault("pokerDiscard",[])
+        if len(r["deck"])<len(chosen):
+            r["deck"].extend(discard); discard.clear(); RNG.shuffle(r["deck"])
+        require(len(r["deck"])>=len(chosen),"交換できるカードがありません。")
+        for i in chosen: r["hands"][id][i]=r["deck"].pop()
+        discard.extend(old)
+        r["pokerExchanged"]=True
+        counts=r.setdefault("pokerExchangeCounts",{}); counts[id]=counts.get(id,0)+1
+        r["step"]+=1
+        return
+    if stage=="repeat" and a=="room_poker_close":
+        require(not r.get("pokerLocked",False) and r["pokerHigh"]==0,"ベットがある場合はコールしてください。")
+        r["pokerLocked"]=True
+        poker_finish(s,r,id)
+        return
     if a=="room_forfeit":
         r["forfeit"].append(id)
     elif stage=="draw":
@@ -462,6 +492,7 @@ def poker_action(s,r,id,a,d):
         elif a=="room_poker_call":
             require(high>bet and high<=limit,"コールできません。")
             r["pokerPaid"][id]+=high-bet; r["pokerBet"][id]=high
+            if stage=="repeat": r["pokerLocked"]=True
         elif a=="room_poker_raise":
             target=integer(d.get("target"),high+1,limit)
             increase=target-high
@@ -538,7 +569,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
