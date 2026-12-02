@@ -6,6 +6,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import psycopg
 import shogi
+import wolf_engine
 from psycopg.types.json import Jsonb
 
 app=Flask(__name__,static_folder=None)
@@ -458,12 +459,10 @@ def game_draw(s,r,id,indices):
         rest=own[len(fixed):]
         if rest: queued[id]=rest
         else: queued.pop(id,None)
-def wolf_slots(n):
-    n=max(4,n)
-    wolves=2 if n>=6 else 1
-    return {"wolf":wolves,"seer":1,"villager":n-wolves-1}
+def wolf_slots(n,preset="basic"):
+    return wolf_engine.slots(n,preset)
 def wolf_deal(r,people):
-    slots=wolf_slots(len(people))
+    slots=wolf_slots(len(people),r.get("rules",{}).get("wolfPreset","basic"))
     assigned={}
     # Reservations are single-round; ignore departed players and excess slots after membership changes.
     for k,role in r.pop("gmRoles",{}).items():
@@ -516,7 +515,7 @@ def gm_action(s,actor,a,d,admin):
             if k not in r["players"]: q.pop(k,None)
         if role=="random": q.pop(target,None)
         else:
-            slots=wolf_slots(len(r["players"]))
+            slots=wolf_slots(len(r["players"]),r.get("rules",{}).get("wolfPreset","basic"))
             require(sum(v==role for k,v in q.items() if k!=target)<slots[role],"この役職の指定枠がいっぱいです。")
             q[target]=role
         return
@@ -553,7 +552,7 @@ def gm_view(s):
         if not ((r["phase"]=="playing" and r["game"] in ("poker","dice")) or (r["phase"]=="lobby" and r["game"]=="wolf")): continue
         row={"code":r["code"],"title":r["title"],"game":r["game"],"roundId":r["roundId"],"players":r["players"],"done":r.get("done",[]),"forfeit":r.get("forfeit",[])}
         if r["game"]=="wolf":
-            row.update(roles=r.get("gmRoles",{}),slots=wolf_slots(len(r["players"])))
+            row.update(roles=r.get("gmRoles",{}),slots=wolf_slots(len(r["players"]),r.get("rules",{}).get("wolfPreset","basic")))
         elif r["game"]=="dice":
             row["dice"]=r.get("gmDice",{})
             row["rolled"]=list(r.get("rolls",{}))
@@ -795,6 +794,7 @@ def settle_scores(s,r,rows,field="score"):
     return delta
 def room_summary(r):
     out={k:r[k] for k in ["code","game","title","host","players","ready","phase","capacity","stake","round","roundId","deadline"]}|{"pot":r["stake"]*len(r["players"]),"done":list(r.get("done",[])),"forfeit":list(r.get("forfeit",[])),"rules":r.get("rules",{}),"step":r.get("step",0)}
+    if r["game"]=="wolf": out["wolfSlots"]=wolf_slots(len(r["players"]),r.get("rules",{}).get("wolfPreset","basic"))
     out["diceSequential"]=sequential_dice(r)
     if out["diceSequential"]: out["pot"]=dice_limits(r)[0]*len(r["players"])
     out["balanceMode"]=bool(r.get("rules",{}).get("balanceMode",False))
@@ -821,8 +821,11 @@ def room_view(s,id):
         if r["game"]=="daifugo":
             out.update(turn=r["turn"],pile=r["pile"],ranking=r["ranking"],passed=r["passed"],reversedOrder=r["reversedOrder"],counts={k:len(v) for k,v in r["hands"].items()})
         if r["game"]=="wolf":
-            role=r["roles"][id]
-            out.update(role=role,alive=r["alive"],wolfPhase=r["wolfPhase"],day=r["day"],lastNote=r["lastNote"],wolfChat=r["wolfChat"],voted=id in r["votes"] or id in r["seerVotes"],visions=r["visions"].get(id,[]),wolfTeam=[k for k,v in r["roles"].items() if v=="wolf"] if role=="wolf" else [])
+            if r.get("wolfVersion")==2:
+                out.update(wolf_engine.view(r,id))
+            else:
+                role=r["roles"][id]
+                out.update(role=role,alive=r["alive"],wolfPhase=r["wolfPhase"],day=r["day"],lastNote=r["lastNote"],wolfChat=r["wolfChat"],voted=id in r["votes"] or id in r["seerVotes"],visions=r["visions"].get(id,[]),wolfTeam=[k for k,v in r["roles"].items() if v=="wolf"] if role=="wolf" else [])
     if r["phase"]=="finished":
         out["result"]=r.get("result")
     return out
@@ -853,7 +856,15 @@ def advanced_config(d,game):
         require(all(scores[i]>=scores[i+1] for i in range(5)),"順位別スコアは上位から降順にしてください。")
         return {"rankScores":scores,"balanceMode":balance}
     if game=="wolf":
-        return {"winScore":integer(d.get("winScore",20),0,100000),"lossScore":integer(d.get("lossScore",10),0,100000),"balanceMode":balance}
+        preset=d.get("wolfPreset","basic")
+        require(preset in ("basic","third","advanced"),"配役設定を選択してください。")
+        safe=d.get("wolfFirstNightSafe",True)
+        require(type(safe) is bool,"初夜設定を確認してください。")
+        return {"winScore":integer(d.get("winScore",20),0,100000),"lossScore":integer(d.get("lossScore",10),0,100000),"balanceMode":balance,
+                "wolfPreset":preset,"wolfFirstNightSafe":safe,
+                "wolfDaySeconds":integer(d.get("wolfDaySeconds",120),10,600),
+                "wolfNightSeconds":integer(d.get("wolfNightSeconds",30),5,120),
+                "wolfVoteSeconds":integer(d.get("wolfVoteSeconds",30),5,120)}
     return {}
 def rank_card(c):
     return (c%13-1)%13
@@ -874,11 +885,12 @@ def advanced_finish(s,r,actor,ranking=None,team=None):
             outcomes[k]=outcome
         winners=ranking[:1]
     else:
-        winners=[k for k in people if ("wolf" if r["roles"][k]=="wolf" else "village")==team and k not in r["forfeit"]]
+        winners=wolf_engine.winners(r,team) if r.get("wolfVersion")==2 else [k for k in people if ("wolf" if r["roles"][k]=="wolf" else "village")==team and k not in r["forfeit"]]
         for k in people:
             won=k in winners
-            outcome="win" if won else "loss"
-            rows.append({"id":k,"outcome":outcome,"role":r["roles"][k],"score":r["rules"]["winScore"] if won else -r["rules"]["lossScore"],"forfeit":k in r["forfeit"]})
+            draw=team=="draw" and k not in r["forfeit"]
+            outcome="win" if won else "draw" if draw else "loss"
+            rows.append({"id":k,"outcome":outcome,"role":r["roles"][k],"score":r["rules"]["winScore"] if won else 0 if draw else -r["rules"]["lossScore"],"forfeit":k in r["forfeit"]})
             outcomes[k]=outcome
     for row in rows:
         u=s["users"][row["id"]]; stats=u.setdefault("roomStats",{}).setdefault(r["game"],{"win":0,"loss":0,"draw":0})
@@ -886,6 +898,7 @@ def advanced_finish(s,r,actor,ranking=None,team=None):
         u[row["outcome"]]+=1
     net=settle_scores(s,r,rows)
     r["result"]={"cancelled":False,"winners":winners,"rows":rows,"scoresOnly":True,"team":team,"balanceApplied":net is not None}
+    if r["game"]=="wolf" and r.get("wolfVersion")==2: r["result"]["voteHistory"]=r["wolfVoteHistory"]
     ev(s,actor,"room_result",people,room_label(r)+" / 対戦終了"+("（残高反映）" if net is not None else "（練習）"),results=outcomes,scores={x["id"]:x["score"] for x in rows},room=r["code"],roundId=r["roundId"],**({"delta":{k:round_escrow(r)+v for k,v in net.items()},"net":net} if net is not None else {}))
 def adv_step(r,seconds):
     r["step"]=r.get("step",0)+1
@@ -943,6 +956,10 @@ def unique_vote(votes):
     best=max(counts.values()); tops=[k for k,v in counts.items() if v==best]
     return tops[0] if len(tops)==1 else None
 def wolf_phase(s,r,actor):
+    if r.get("wolfVersion")==2:
+        team=wolf_engine.advance_phase(r,adv_step,RNG)
+        if team is not None: advanced_finish(s,r,actor,team=team)
+        return
     if r["wolfPhase"]=="day":
         target=unique_vote(r["votes"])
         if target in r["alive"]: r["alive"].remove(target); r["lastNote"]={"kind":"vote","target":target}
@@ -960,9 +977,24 @@ def wolf_phase(s,r,actor):
         r["day"]+=1; r["wolfPhase"]="day"; r["votes"]={}; r["seerVotes"]={}
         adv_step(r,120)
 def wolf_ready(r):
+    if r.get("wolfVersion")==2: return wolf_engine.ready(r)
     if r["wolfPhase"]=="day": return all(k in r["votes"] for k in r["alive"])
     return all(k in r["votes"] for k in r["alive"] if r["roles"][k]=="wolf") and all(k in r["seerVotes"] for k in r["alive"] if r["roles"][k]=="seer")
 def wolf_action(s,r,id,a,d):
+    if r.get("wolfVersion")==2:
+        if a=="room_wolf_chat":
+            field=wolf_engine.chat_field(r,id,d.get("channel","public"),require)
+            msg=d.get("text")
+            require(isinstance(msg,str) and 1<=len(msg.strip())<=400,"1〜400文字の発言にしてください。")
+            u=member(s,id)
+            require(time.time()-u.get("lastWolfChat",0)>=0.7,"連続送信は少し間隔を空けてください。")
+            u["lastWolfChat"]=time.time()
+            r[field].append({"sender":id,"text":msg.strip(),"at":now()})
+            r[field]=r[field][-100:]
+            return
+        wolf_engine.action(r,id,a,d,require)
+        if wolf_engine.ready(r): wolf_phase(s,r,id)
+        return
     require(id in r["alive"],"脱落者は操作できません。")
     if a=="room_wolf_chat":
         require(r["wolfPhase"]=="day","昼のみ会話できます。")
@@ -995,15 +1027,19 @@ def advanced_start(s,r,people):
         r["turn"]=next(k for k in people if 40 in r["hands"][k])
         adv_step(r,90)
     else:
-        r["roles"]=wolf_deal(r,people)
-        r["alive"]=people[:]; r["wolfPhase"]="day"; r["day"]=1; r["votes"]={}; r["seerVotes"]={}; r["visions"]={}; r["wolfChat"]=[]; r["lastNote"]=None
-        adv_step(r,120)
+        wolf_engine.start(r,wolf_deal(r,people),adv_step)
 def advanced_action(s,r,id,a,d):
     require(d.get("step")==r.get("step"),"進行状況が変わりました。更新してください。")
     if a=="room_timeout":
         require(time.time()>=r["deadline"],"まだ制限時間内です。")
         if r["game"]=="wolf": wolf_phase(s,r,id)
-        else: room_refund(s,r,id,"大富豪・時間切れ（対戦中止）")
+        else:
+            turn=r["turn"]
+            if r["pile"]: daifugo_action(s,r,turn,"room_df_pass",{})
+            else:
+                hand=r["hands"].get(turn,[])
+                require(bool(hand),"手札がありません。")
+                daifugo_action(s,r,turn,"room_df_play",{"cards":[min(hand,key=lambda c:rank_card(c) if not r["reversedOrder"] else -rank_card(c))]})
         return
     require(time.time()<r["deadline"],"時間切れです。")
     if a=="room_forfeit":
@@ -1016,6 +1052,11 @@ def advanced_action(s,r,id,a,d):
             elif r["turn"]==id: daifugo_advance(s,r,id)
         else:
             require(id in r["alive"],"すでに脱落しています。")
+            if r.get("wolfVersion")==2:
+                team=wolf_engine.forfeit(r,id)
+                if team is not None: advanced_finish(s,r,id,team=team)
+                elif wolf_engine.ready(r): wolf_phase(s,r,id)
+                return
             r["forfeit"].append(id); r["alive"].remove(id)
             r["votes"].pop(id,None); r["seerVotes"].pop(id,None)
             r["votes"]={k:t for k,t in r["votes"].items() if t in r["alive"]}
@@ -1243,7 +1284,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain","scoreEscrow"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","wolfVersion","wolfPrivateChat","wolfGhostChat","wolfVoteHistory","wolfReady","wolfGuardVotes","wolfVoteRound","wolfCandidates","wolfLastExecuted","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain","scoreEscrow"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -1311,7 +1352,7 @@ def room_config(d):
     game=d.get("game")
     require(game in GAME_NAMES,"ゲームを選択してください。")
     mini=game in ("poker","rps","ttt","shogi","daifugo","wolf")
-    capacity=integer(d.get("capacity"),advanced_min(game),8 if game=="wolf" else 2 if game in ("rps","ttt","shogi") else 6)
+    capacity=integer(d.get("capacity"),advanced_min(game),30 if game=="wolf" else 2 if game in ("rps","ttt","shogi") else 6)
     stake=integer(d.get("stake",0),0,0 if mini else 10**9)
     title=clean(d.get("title"),30) or GAME_NAMES[game]+"部屋"
     return game,capacity,stake,title
