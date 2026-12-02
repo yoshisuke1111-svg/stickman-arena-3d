@@ -28,7 +28,9 @@ def clean(x,n=100): return str(x or "").strip()[:n]
 def integer(x,minimum=0,maximum=MAX):
     require(type(x) is int and minimum<=x<=maximum,"金額や数値が正しくありません。")
     return x
-def newstate(): return {"users":{},"requests":{},"loans":{},"events":[]}
+def newstate(): return {"users":{},"requests":{},"loans":{},"events":[],"registrationApprovalRequired":True}
+def registration_approval_required(s):
+    return s.get("registrationApprovalRequired",True) is not False
 def connect(): return psycopg.connect(DB,connect_timeout=8)
 def load(lock=False):
     conn=connect()
@@ -729,7 +731,7 @@ def registration_watch(s):
         if x["gameNet"]>=1000: flags.append("対戦純増1,000銭以上")
         destinations=[{"id":j,"name":s["users"].get(j,{}).get("name","不明"),"amount":v} for j,v in sorted(x["sentTo"].items(),key=lambda p:p[1],reverse=True)[:3]]
         rows.append({"id":k,"name":u["name"],"registeredAt":at,"ageMinutes":age,"balance":u["balance"],"pending":bool(u.get("pendingApproval")),"deleted":bool(u.get("deleted")),"frozen":bool(u.get("frozen")),"flags":flags,**{key:v for key,v in x.items() if key!="sentTo"},"topDestinations":destinations})
-    return {"counts":counts,"alerts":alerts,"recentCount":len(recent),"pendingCount":sum(bool(u.get("pendingApproval")) and not u.get("deleted") for u in s["users"].values()),"rows":rows,"periodDays":7,"checkedAt":current.isoformat()}
+    return {"approvalRequired":registration_approval_required(s),"counts":counts,"alerts":alerts,"recentCount":len(recent),"pendingCount":sum(bool(u.get("pendingApproval")) and not u.get("deleted") for u in s["users"].values()),"rows":rows,"periodDays":7,"checkedAt":current.isoformat()}
 
 def review_accounts(s):
     # Heuristic alerts, never automatic accusations or penalties.
@@ -1775,7 +1777,7 @@ def action():
                 if a=="setup":
                     require(SETUP and isinstance(d.get("code"),str) and hmac.compare_digest(SETUP,d["code"]) and not any(u["role"]=="admin" for u in s["users"].values()),"管理者登録コードが無効です。")
                 id=uid()
-                s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"pendingApproval":a!="setup","win":0,"loss":0,"draw":0}
+                s["users"][id]={"id":id,"name":name,"password":generate_password_hash(pw),"balance":0,"role":"admin" if a=="setup" else "user","frozen":False,"pendingApproval":a!="setup" and registration_approval_required(s),"win":0,"loss":0,"draw":0}
                 if d.get("policyVersion")==POLICY_VERSION and type(d.get("trainingAllowed")) is bool:
                     s["users"][id].update(policyVersion=POLICY_VERSION,policyAcceptedAt=now(),trainingConsent=d["trainingAllowed"])
                 ev(s,id,"register",[id],"アカウント作成")
@@ -1785,7 +1787,15 @@ def action():
         admin=me["role"]=="admin"
         memo=clean(d.get("memo"),200)
         require(a not in ("loan","match"),"新規の貸し借り・手動勝敗登録は終了しました。送金をご利用ください。")
-        if a=="approve_registration":
+        if a=="registration_approval_setting":
+            require(admin,"管理者権限が必要です。")
+            required=d.get("required")
+            require(type(required) is bool,"設定値が正しくありません。")
+            old=registration_approval_required(s)
+            s["registrationApprovalRequired"]=required
+            if old!=required:
+                ev(s,id,"registration_approval_setting",[id],"新規登録の承認制を"+("オン" if required else "オフ")+"に変更",before=old,after=required)
+        elif a=="approve_registration":
             require(admin,"管理者権限が必要です。")
             target=d.get("to"); u=member(s,target)
             require(u.get("pendingApproval") and not u.get("deleted") and not u.get("frozen"),"承認待ちのアカウントを選択してください。")
