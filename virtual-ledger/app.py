@@ -819,13 +819,15 @@ def room_view(s,id):
             b=shogi_board(r)
             out.update(sfen=b.sfen(),colors=r["colors"],turn=r["turn"],legalMoves=[m.usi() for m in b.legal_moves] if id==r["turn"] else [],drawOffer=r.get("drawOffer"),check=b.is_check(),lastMove=r["shogiMoves"][-1] if r["shogiMoves"] else None)
         if r["game"]=="daifugo":
-            out.update(turn=r["turn"],pile=r["pile"],ranking=r["ranking"],passed=r["passed"],reversedOrder=r["reversedOrder"],counts={k:len(v) for k,v in r["hands"].items()})
+            out.update(turn=r["turn"],pile=r["pile"],ranking=r["ranking"],passed=r["passed"],reversedOrder=r["reversedOrder"],lastPlayer=r.get("lastPlayer"),counts={k:len(v) for k,v in r["hands"].items()})
         if r["game"]=="wolf":
             if r.get("wolfVersion")==2:
                 out.update(wolf_engine.view(r,id))
             else:
                 role=r["roles"][id]
                 out.update(role=role,alive=r["alive"],wolfPhase=r["wolfPhase"],day=r["day"],lastNote=r["lastNote"],wolfChat=r["wolfChat"],voted=id in r["votes"] or id in r["seerVotes"],visions=r["visions"].get(id,[]),wolfTeam=[k for k,v in r["roles"].items() if v=="wolf"] if role=="wolf" else [])
+    if r["game"] in ("poker","daifugo"):
+        out["tableActions"]=r.get("tableActions",[])
     if r["phase"]=="finished":
         out["result"]=r.get("result")
     return out
@@ -918,11 +920,21 @@ def daifugo_advance(s,r,actor):
     else:
         r["turn"]=next_player(r,actor,eligible)
     adv_step(r,90)
+def table_action(r,actor,kind,**public):
+    # Presentation-only history of accepted public actions. Never include
+    # the identity of exchanged poker cards, deck contents or private choices.
+    r["tableSeq"]=r.get("tableSeq",0)+1
+    row={"seq":r["tableSeq"],"actor":actor,"kind":kind,**public}
+    history=r.setdefault("tableActions",[])
+    history.append(row)
+    r["tableActions"]=history[-24:]
+
 def daifugo_action(s,r,id,a,d):
     require(r["turn"]==id,"あなたの手番ではありません。")
     if a=="room_df_pass":
         require(bool(r["pile"]),"場が空のときはパスできません。")
         r["passed"].append(id)
+        table_action(r,id,"pass")
     elif a=="room_df_play":
         cards=d.get("cards")
         require(isinstance(cards,list) and 1<=len(cards)<=4 and all(type(c) is int and c in r["hands"][id] for c in cards) and len(set(cards))==len(cards),"手札を選択してください。")
@@ -933,6 +945,7 @@ def daifugo_action(s,r,id,a,d):
             require(len(cards)==len(r["pile"]) and (rank<previous if r["reversedOrder"] else rank>previous),"場より強い同じ枚数のカードを出してください。")
         r["hands"][id]=[c for c in r["hands"][id] if c not in cards]
         r["pile"]=cards; r["lastPlayer"]=id
+        table_action(r,id,"play",cards=list(cards),eight=cards[0]%13+2==8,revolution=len(cards)==4)
         if len(cards)==4: r["reversedOrder"]=not r["reversedOrder"]
         if not r["hands"][id]: r["ranking"].append(id)
         # 8 cut clears the pile and returns lead to the player if still active.
@@ -1047,6 +1060,7 @@ def advanced_action(s,r,id,a,d):
         if r["game"]=="daifugo":
             require(id in daifugo_remaining(r),"すでに順位が確定しています。")
             r["forfeit"].append(id)
+            table_action(r,id,"fold")
             live=daifugo_remaining(r)
             if len(live)<=1: advanced_finish(s,r,id,ranking=r["ranking"]+live+list(reversed(r["forfeit"])))
             elif r["turn"]==id: daifugo_advance(s,r,id)
@@ -1092,7 +1106,7 @@ def poker_live(r):
 def poker_limit(r,k):
     return poker_rules(r)["stack"]-r["pokerPaid"][k]+r["pokerBet"][k]
 def poker_public(r):
-    return {"stage":r["pokerStage"],"turn":r["turn"],"paid":r["pokerPaid"],"bets":r["pokerBet"],"high":r["pokerHigh"],"minRaise":r["pokerRaise"],"pending":r["pokerPending"],"stack":poker_rules(r)["stack"],"pot":sum(r["pokerPaid"].values()),"exchangeOpen":r.get("pokerStage")=="repeat" and not r.get("pokerLocked",False),"exchanged":bool(r.get("pokerExchanged",False)),"exchangeCounts":r.get("pokerExchangeCounts",{})}
+    return {"stage":r["pokerStage"],"turn":r["turn"],"paid":r["pokerPaid"],"bets":r["pokerBet"],"high":r["pokerHigh"],"minRaise":r["pokerRaise"],"pending":r["pokerPending"],"stack":poker_rules(r)["stack"],"pot":sum(r["pokerPaid"].values()),"exchangeOpen":r.get("pokerStage")=="repeat" and not r.get("pokerLocked",False),"exchanged":bool(r.get("pokerExchanged",False)),"exchangeCounts":r.get("pokerExchangeCounts",{}),"dealer":r.get("pokerDealer") }
 def poker_finish(s,r,actor):
     active=poker_live(r); people=r["players"]
     if not active:
@@ -1168,6 +1182,7 @@ def poker_action(s,r,id,a,d):
     if a=="room_timeout":
         require(time.time()>=r["deadline"],"まだ制限時間内です。")
         r["forfeit"].append(actor)
+        table_action(r,actor,"timeout_fold")
         poker_continue(s,r,actor); return
     require(time.time()<r["deadline"],"時間切れです。")
     require(id==actor and id in r["pokerPending"] and id in poker_live(r),"あなたの手番ではありません。")
@@ -1179,27 +1194,36 @@ def poker_action(s,r,id,a,d):
         game_draw(s,r,id,chosen)
         r["pokerExchanged"]=True
         counts=r.setdefault("pokerExchangeCounts",{}); counts[id]=counts.get(id,0)+1
+        table_action(r,id,"exchange",count=len(chosen))
         r["step"]+=1
         return
     if stage=="repeat" and a=="room_poker_close":
         require(not r.get("pokerLocked",False) and r["pokerHigh"]==0,"ベットがある場合はコールしてください。")
         r["pokerLocked"]=True
+        table_action(r,id,"close_exchange")
         r["pokerPending"]=[k for k in poker_live(r) if k!=id]
         poker_continue(s,r,id)
         return
     if a=="room_forfeit":
         r["forfeit"].append(id)
+        table_action(r,id,"fold")
     elif stage=="draw":
         require(a=="room_draw","カード交換を選択してください。")
         chosen=d.get("discard")
         require(isinstance(chosen,list) and len(chosen)<=3 and all(type(i) is int and 0<=i<5 for i in chosen) and len(set(chosen))==len(chosen),"交換できるカードは0〜3枚です。")
         game_draw(s,r,id,chosen)
+        if chosen:
+            counts=r.setdefault("pokerExchangeCounts",{}); counts[id]=counts.get(id,0)+1
+        table_action(r,id,"exchange",count=len(chosen))
     else:
         bet=r["pokerBet"][id]; high=r["pokerHigh"]; limit=poker_limit(r,id)
-        if a=="room_poker_check": require(bet==high,"コールまたはフォールドしてください。")
+        if a=="room_poker_check":
+            require(bet==high,"コールまたはフォールドしてください。")
+            table_action(r,id,"check")
         elif a=="room_poker_call":
             require(high>bet and high<=limit,"コールできません。")
             r["pokerPaid"][id]+=high-bet; r["pokerBet"][id]=high
+            table_action(r,id,"call",amount=high-bet)
             if stage=="repeat" and not r.get("pokerLocked",False):
                 r["pokerLocked"]=True
                 # Give every other active player a final opportunity, even if they acted before the first call.
@@ -1214,6 +1238,7 @@ def poker_action(s,r,id,a,d):
             require(all(target<=poker_limit(r,k) for k in poker_live(r)),"対戦チップの上限を超えています。")
             r["pokerPaid"][id]+=target-bet; r["pokerBet"][id]=target
             r["pokerHigh"]=target
+            table_action(r,id,"raise" if high else "bet",amount=target-bet,total=target)
             r["pokerRaise"]=max(r["pokerRaise"],increase)
             r["pokerPending"]=[k for k in poker_live(r) if k!=id]
             poker_continue(s,r,id); return
@@ -1284,7 +1309,7 @@ def shogi_action(s,r,id,a,d):
     r["turn"]=r["colors"][int(b.turn)]; r["drawOffer"]=None
     adv_step(r,r["rules"]["turnSeconds"])
 def room_reset(r):
-    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","wolfVersion","wolfPrivateChat","wolfGhostChat","wolfVoteHistory","wolfReady","wolfGuardVotes","wolfVoteRound","wolfCandidates","wolfLastExecuted","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain","scoreEscrow"):
+    for k in ("hands","deck","rolls","choices","board","turn","result","done","forfeit","ranking","pile","passed","lastPlayer","reversedOrder","roles","alive","wolfPhase","day","votes","seerVotes","visions","wolfChat","wolfVersion","wolfPrivateChat","wolfGhostChat","wolfVoteHistory","wolfReady","wolfGuardVotes","wolfVoteRound","wolfCandidates","wolfLastExecuted","lastNote","step","pokerMode","pokerStage","pokerPending","pokerPaid","pokerBet","pokerHigh","pokerRaise","pokerDealer","pokerLocked","pokerExchanged","pokerDiscard","pokerExchangeCounts","gmDice","gmCards","gmRoles","shogiMoves","colors","drawOffer","shogiPositions","shogiChecks","scoreReserve","scoreMaxGain","scoreEscrow","tableSeq","tableActions"):
         r.pop(k,None)
     r["ready"]=[]
     r["phase"]="lobby"
@@ -1438,6 +1463,7 @@ def room_action(s,id,a,d,admin,memo):
         if balance_mode: r.update(scoreReserve=reserve,scoreMaxGain=gain,scoreEscrow=escrow)
         r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
         r.pop("result",None)
+        r.pop("tableSeq",None); r.pop("tableActions",None)
         if advanced_game(r):
             advanced_start(s,r,people)
         elif r["game"]=="poker":
