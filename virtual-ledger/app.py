@@ -624,6 +624,7 @@ def sequential_dice_finish(s,r,actor):
         stats[outcomes[k]]+=1
         rows.append({"id":k,"outcome":outcomes[k],"rank":list(ranks[k]),"rolls":r["rolls"].get(k,[]),"forfeit":k in r["forfeit"],"hifumiCount":counts[k],"hifumiPaid":2*r["stake"]*counts[k]*(len(people)-1),"hifumiReceived":2*r["stake"]*sum(counts[x] for x in people if x!=k),"hifumiNet":penalty[k],"normalNet":normal[k],"net":net[k],"payout":payout[k]})
     r["result"]={"cancelled":False,"diceSequential":True,"winners":winners,"rows":rows,"base":r["stake"],"reserve":escrow}
+    series_record(r)
     r["ready"]=[]
     ev(s,actor,"room_result",people,room_label(r)+" / 倍率別精算",delta=payout,net=net,normal=normal,hifumi=penalty,results=outcomes,room=r["code"],roundId=r["roundId"])
 
@@ -792,9 +793,54 @@ def settle_scores(s,r,rows,field="score"):
     move(s,{k:round_escrow(r)+v for k,v in delta.items()},allow_debt=True,settlement=True)
     for x in rows: x["balanceDelta"]=delta[x["id"]]
     return delta
+def duel_requires_ready(r):
+    return r["game"] in ("rps","ttt","shogi")
+
+def series_length(r):
+    if r["game"] not in ("dice","poker"): return 1
+    # Legacy rooms keep their previous one-round contract until reconfigured.
+    n=r.get("rules",{}).get("seriesRounds",1)
+    return n if type(n) is int and 1<=n<=10 else 1
+
+def series_record(r):
+    series=r.get("series")
+    z=r.get("result",{})
+    if not series or z.get("cancelled") or r["game"] not in ("dice","poker"): return
+    records=series["rounds"]
+    if any(x["roundId"]==r["roundId"] for x in records): return
+    require(len(records)<series["limit"],"連戦の回数が上限に達しました。")
+    records.append({"roundId":r["roundId"],"number":len(records)+1,
+                    "rows":[{"id":x["id"],"outcome":x["outcome"],"net":x.get("net",0),"forfeit":bool(x.get("forfeit"))} for x in z["rows"]],
+                    "winners":list(z["winners"])})
+
+def series_open(r):
+    series=r.get("series")
+    return bool(series and not series.get("stopped") and len(series["rounds"])<series["limit"])
+
+def series_public(r):
+    series=r.get("series")
+    if not series: return None
+    totals={}
+    for match in series["rounds"]:
+        for x in match["rows"]:
+            row=totals.setdefault(x["id"],{"id":x["id"],"net":0,"win":0,"loss":0,"draw":0})
+            row["net"]+=x["net"]
+            row[x["outcome"]]+=1
+    return {"id":series["id"],"limit":series["limit"],"completed":len(series["rounds"]),
+            "current":len(series["rounds"])+(1 if r["phase"]=="playing" else 0),
+            "rounds":series["rounds"],"totals":list(totals.values()),
+            "stopped":bool(series.get("stopped")),"stopReason":series.get("stopReason",""),
+            "canContinue":r["phase"]=="finished" and not r.get("result",{}).get("cancelled") and series_open(r)}
+
+def room_join_version(r):
+    return r.get("joinVersion",r["code"])
+
 def room_summary(r):
     out={k:r[k] for k in ["code","game","title","host","players","ready","phase","capacity","stake","round","roundId","deadline"]}|{"pot":r["stake"]*len(r["players"]),"done":list(r.get("done",[])),"forfeit":list(r.get("forfeit",[])),"rules":r.get("rules",{}),"step":r.get("step",0)}
     if r["game"]=="wolf": out["wolfSlots"]=wolf_slots(len(r["players"]),r.get("rules",{}).get("wolfPreset","basic"))
+    out["requiresReady"]=duel_requires_ready(r)
+    out["seriesRounds"]=series_length(r)
+    out["series"]=series_public(r)
     out["diceSequential"]=sequential_dice(r)
     if out["diceSequential"]: out["pot"]=dice_limits(r)[0]*len(r["players"])
     out["balanceMode"]=bool(r.get("rules",{}).get("balanceMode",False))
@@ -839,14 +885,14 @@ def advanced_min(game):
 def advanced_config(d,game):
     balance=d.get("balanceMode",False)
     require(type(balance) is bool,"残高反映の設定が正しくありません。")
-    if game=="dice": return {"diceMode":"sequential"}
+    if game=="dice": return {"diceMode":"sequential","seriesRounds":integer(d.get("seriesRounds",10),1,10)}
     if game=="poker":
         stack=integer(d.get("stack",1000),100,10000)
         ante=integer(d.get("ante",10),0,stack//4)
         minbet=integer(d.get("minBet",20),1,stack//2)
         drawmode=d.get("drawMode","repeat")
         require(drawmode in ("single","repeat"),"交換ルールを選択してください。")
-        return {"stack":stack,"ante":ante,"minBet":minbet,"drawMode":drawmode,"balanceMode":balance}
+        return {"stack":stack,"ante":ante,"minBet":minbet,"drawMode":drawmode,"balanceMode":balance,"seriesRounds":integer(d.get("seriesRounds",10),1,10)}
     if game in ("rps","ttt","shogi"):
         rules={"duelScore":integer(d.get("duelScore",0),0,1000),"balanceMode":balance}
         if game=="shogi": rules["turnSeconds"]=integer(d.get("turnSeconds",120),30,600)
@@ -1090,12 +1136,13 @@ def ttt_winner(board):
 def room_leave(s,r,id):
     require(r["phase"]!="playing","対戦中は退出できません。棄権してください。")
     if id in r["players"]: r["players"].remove(id)
+    if r.get("series") and series_open(r): r["series"].update(stopped=True,stopReason="参加者が退出したため連戦終了")
     r["ready"]=[]
     if not r["players"]:
         del s["rooms"][r["code"]]
     else:
         if r["host"]==id: r["host"]=r["players"][0]
-        if r["phase"]=="finished": room_reset(r)
+        if r["phase"]=="finished" and not r.get("series"): room_reset(r)
         r.get("gmRoles",{}).pop(id,None)
 def practice_poker(r):
     return r["game"]=="poker" and (r.get("pokerMode")=="practice" or r["phase"]=="lobby")
@@ -1131,6 +1178,7 @@ def poker_finish(s,r,actor):
     r.pop("deck",None)
     net=settle_scores(s,r,rows,"net")
     r["result"]["balanceApplied"]=net is not None
+    series_record(r)
     ev(s,actor,"room_result",people,"ポーカー / "+("残高反映" if net is not None else "練習対戦終了"),results=outcomes,chips={k:payout[k]-paid[k] for k in people},room=r["code"],roundId=r["roundId"],**({"delta":{k:round_escrow(r)+v for k,v in net.items()},"net":net} if net is not None else {}))
 def poker_begin_stage(s,r,actor,stage):
     active=poker_live(r)
@@ -1315,7 +1363,8 @@ def room_reset(r):
     r["phase"]="lobby"
     r["deadline"]=0
     if r["game"]=="poker": r["stake"]=0; r["rules"]=poker_rules(r)
-    if r["game"]=="dice": r["rules"]={"diceMode":"sequential"}
+    if r["game"]=="dice": r["rules"]={"diceMode":"sequential","seriesRounds":series_length(r)}
+    r.pop("series",None)
 def room_refund(s,r,actor,reason):
     people=list(r["players"]); stake=r["stake"]
     r["phase"]="finished"; r["deadline"]=0
@@ -1323,6 +1372,7 @@ def room_refund(s,r,actor,reason):
     delta={k:refund for k in people}
     if refund: move(s,delta)
     r["result"]={"cancelled":True,"reason":reason,"rows":[],"winners":[]}
+    if r.get("series"): r["series"].update(stopped=True,stopReason=reason)
     r["ready"]=[]
     r.pop("deck",None)
     ev(s,actor,"room_refund",people,room_label(r)+" / "+reason,delta=delta,room=r["code"],roundId=r["roundId"])
@@ -1381,6 +1431,51 @@ def room_config(d):
     stake=integer(d.get("stake",0),0,0 if mini else 10**9)
     title=clean(d.get("title"),30) or GAME_NAMES[game]+"部屋"
     return game,capacity,stake,title
+def start_room_round(s,r,id):
+    people=list(r["players"])
+    if r["game"]!="dice": r["stake"]=0
+    if r["game"]=="poker": r["rules"]=poker_rules(r)
+    if r["game"]=="shogi": r["rules"]={"duelScore":0,"turnSeconds":120}|r.get("rules",{})
+    stake=r["stake"]
+    require(len(people)>=advanced_min(r["game"]),"参加人数が不足しています。")
+    if duel_requires_ready(r): require(set(r["ready"])==set(people),"1対1の対戦には双方の合意が必要です。")
+    reserve,gain=score_limits(r)
+    balance_mode=sequential_dice(r) or (bool(r.get("rules",{}).get("balanceMode",False)) and r["game"]!="dice")
+    entry=round_entry(r)
+    escrow=min(entry,reserve) if balance_mode else stake
+    for k in people:
+        u=usable(s,k)
+        needed=entry
+        maximum_gain=gain if balance_mode else stake*(len(people)-1)
+        if needed:
+            require(u["balance"]>=needed,u["name"]+" の残高が最大減点・掛け金に足りません。設定を下げるか練習モードにしてください。")
+        if maximum_gain:
+            require(u["balance"]+task_headroom(s,k)+maximum_gain<=MAX,u["name"]+" の最大受取額が残高上限を超えます。設定を下げてください。")
+    delta={k:-escrow for k in people}
+    if any(delta.values()): move(s,delta)
+    r.pop("scoreReserve",None); r.pop("scoreMaxGain",None); r.pop("scoreEscrow",None)
+    if balance_mode: r.update(scoreReserve=reserve,scoreMaxGain=gain,scoreEscrow=escrow)
+    r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
+    r.pop("result",None)
+    r.pop("tableSeq",None); r.pop("tableActions",None)
+    if advanced_game(r):
+        advanced_start(s,r,people)
+    elif r["game"]=="poker":
+        poker_start(s,r,id)
+    elif r["game"]=="shogi":
+        shogi_start(r)
+    elif r["game"]=="dice":
+        r["rolls"]={}
+    elif r["game"]=="rps":
+        r["choices"]={}
+    else:
+        r["board"]=[None]*9
+        r["turn"]=people[(r["round"]-1)%2]
+    if balance_mode: ev(s,id,"room_stake",people,room_label(r)+" / 基準額の確保",delta=delta,room=r["code"],roundId=r["roundId"])
+    elif advanced_game(r) or r["game"] in ("poker","shogi","rps","ttt"): ev(s,id,"room_start",people,room_label(r)+" / 練習対戦開始",room=r["code"],roundId=r["roundId"])
+    else: ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
+
+
 def room_action(s,id,a,d,admin,memo):
     rooms=s.setdefault("rooms",{})
     r=room_of(s,id)
@@ -1391,7 +1486,7 @@ def room_action(s,id,a,d,admin,memo):
         while True:
             code="".join(RNG.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
             if code not in rooms: break
-        rooms[code]={"code":code,"game":game,"capacity":cap,"stake":stake,"title":title,"host":id,"players":[id],"ready":[],"phase":"lobby","round":0,"roundId":"","deadline":0,"rules":advanced_config(d,game)}
+        rooms[code]={"code":code,"game":game,"capacity":cap,"stake":stake,"title":title,"host":id,"players":[id],"ready":[],"phase":"lobby","round":0,"roundId":"","deadline":0,"joinVersion":uid(),"rules":advanced_config(d,game)}
         ev(s,id,"room_create",[id],room_label(rooms[code])+" / 部屋作成",room=code)
         return
     if a=="room_join":
@@ -1399,6 +1494,10 @@ def room_action(s,id,a,d,admin,memo):
         code=clean(d.get("code"),12).upper()
         r=rooms.get(code); require(r and r["phase"]=="lobby","参加可能な部屋が見つかりません。")
         require(len(r["players"])<r["capacity"],"部屋が満員です。")
+        if not duel_requires_ready(r):
+            require(d.get("joinVersion")==room_join_version(r),"部屋の条件を確認してから参加してください。")
+        entry=round_entry(r)
+        if entry: require(s["users"][id]["balance"]>=entry,"対戦に必要な残高が不足しています。")
         r["players"].append(id); r["ready"]=[]
         ev(s,id,"room_join",[id],room_label(r)+" / 部屋参加",room=code)
         return
@@ -1418,14 +1517,16 @@ def room_action(s,id,a,d,admin,memo):
         return
     if a=="room_settings":
         require(r["host"]==id and phase=="lobby","設定を変更できるのは待機中の部屋主だけです。")
+        require(duel_requires_ready(r) or len(r["players"])==1,"他の参加者がいる間は対戦条件を変更できません。")
         game,cap,stake,title=room_config(d)
         require(game==r["game"],"ゲームの種類は変更できません。")
         require(cap>=len(r["players"]),"定員は現在の人数以上にしてください。")
-        r.update({"capacity":cap,"stake":stake,"title":title,"ready":[],"rules":advanced_config(d,game)})
+        r.update({"capacity":cap,"stake":stake,"title":title,"ready":[],"joinVersion":uid(),"rules":advanced_config(d,game)})
         ev(s,id,"room_settings",r["players"],"部屋設定変更",room=r["code"])
         return
     if a=="room_ready":
         require(phase=="lobby","待機中のみ準備できます。")
+        require(duel_requires_ready(r),"このゲームでは準備完了操作は不要です。")
         require(type(d.get("ready")) is bool,"準備状態が正しくありません。")
         if d["ready"]:
             stake=round_entry(r)
@@ -1435,51 +1536,26 @@ def room_action(s,id,a,d,admin,memo):
         return
     if a=="room_next":
         require(r["host"]==id and phase=="finished","部屋主のみ次の対戦を準備できます。")
+        require(not series_open(r),"連戦を終了するか、次の戦へ進んでください。")
         room_reset(r)
+        return
+    if a=="room_series_stop":
+        require(phase=="finished" and d.get("roundId")==r["roundId"] and series_open(r),"終了できる連戦がありません。")
+        r["series"].update(stopped=True,stopReason="参加者が連戦終了を選択")
+        return
+    if a=="room_series_next":
+        require(r["host"]==id and phase=="finished" and d.get("roundId")==r["roundId"],"部屋主のみ次の戦を開始できます。")
+        require(series_open(r) and not r.get("result",{}).get("cancelled"),"連戦は終了しました。")
+        series=r["series"]
+        room_reset(r)
+        r["series"]=series
+        start_room_round(s,r,id)
         return
     if a=="room_start":
         require(r["host"]==id and phase=="lobby","部屋主のみ開始できます。")
-        people=list(r["players"])
-        if r["game"]!="dice": r["stake"]=0
-        if r["game"]=="poker": r["rules"]=poker_rules(r)
-        if r["game"]=="shogi": r["rules"]={"duelScore":0,"turnSeconds":120}|r.get("rules",{})
-        stake=r["stake"]
-        require(len(people)>=advanced_min(r["game"]) and set(r["ready"])==set(people),"必要人数以上で全員の準備が必要です。")
-        reserve,gain=score_limits(r)
-        balance_mode=sequential_dice(r) or (bool(r.get("rules",{}).get("balanceMode",False)) and r["game"]!="dice")
-        entry=round_entry(r)
-        escrow=min(entry,reserve) if balance_mode else stake
-        for k in people:
-            u=usable(s,k)
-            needed=entry
-            maximum_gain=gain if balance_mode else stake*(len(people)-1)
-            if needed:
-                require(u["balance"]>=needed,u["name"]+" の残高が最大減点・掛け金に足りません。設定を下げるか練習モードにしてください。")
-            if maximum_gain:
-                require(u["balance"]+task_headroom(s,k)+maximum_gain<=MAX,u["name"]+" の最大受取額が残高上限を超えます。設定を下げてください。")
-        delta={k:-escrow for k in people}
-        if any(delta.values()): move(s,delta)
-        r.pop("scoreReserve",None); r.pop("scoreMaxGain",None); r.pop("scoreEscrow",None)
-        if balance_mode: r.update(scoreReserve=reserve,scoreMaxGain=gain,scoreEscrow=escrow)
-        r.update({"phase":"playing","round":r["round"]+1,"roundId":uid(),"deadline":int(time.time())+180,"done":[],"forfeit":[],"ready":[]})
-        r.pop("result",None)
-        r.pop("tableSeq",None); r.pop("tableActions",None)
-        if advanced_game(r):
-            advanced_start(s,r,people)
-        elif r["game"]=="poker":
-            poker_start(s,r,id)
-        elif r["game"]=="shogi":
-            shogi_start(r)
-        elif r["game"]=="dice":
-            r["rolls"]={}
-        elif r["game"]=="rps":
-            r["choices"]={}
-        else:
-            r["board"]=[None]*9
-            r["turn"]=people[(r["round"]-1)%2]
-        if balance_mode: ev(s,id,"room_stake",people,room_label(r)+" / 基準額の確保",delta=delta,room=r["code"],roundId=r["roundId"])
-        elif advanced_game(r) or r["game"] in ("poker","shogi","rps","ttt"): ev(s,id,"room_start",people,room_label(r)+" / 練習対戦開始",room=r["code"],roundId=r["roundId"])
-        else: ev(s,id,"room_stake",people,room_label(r)+" / 掛け金確保",delta=delta,room=r["code"],roundId=r["roundId"])
+        if r["game"] in ("dice","poker") and series_length(r)>1:
+            r["series"]={"id":uid(),"limit":series_length(r),"rounds":[],"stopped":False}
+        start_room_round(s,r,id)
         return
     require(phase=="playing" and d.get("roundId")==r["roundId"],"対戦が終了したか、更新されています。")
     if sequential_dice(r):
@@ -1766,6 +1842,27 @@ def admin_registration_watch():
     except Exception:
         app.logger.exception("registration_watch")
         return jsonify(error="登録状況を取得できません。"),503
+    finally:
+        if conn: conn.close()
+@app.get("/api/room/preview")
+def room_preview():
+    conn=None
+    try:
+        conn,s=load()
+        id=session.get("id")
+        usable(s,id)
+        require(not room_of(s,id),"すでに部屋に参加しています。")
+        code=clean(request.args.get("code"),12).upper()
+        r=s.get("rooms",{}).get(code)
+        require(r and r["phase"]=="lobby","参加可能な部屋が見つかりません。")
+        require(len(r["players"])<r["capacity"],"部屋が満員です。")
+        out=room_summary(r)
+        allowed=("code","title","game","capacity","stake","rules","diceSequential","balanceMode","scoreReserve","scoreMaxGain","entryAmount","requiresReady","seriesRounds")
+        return {k:out[k] for k in allowed}|{"playerCount":len(r["players"]),"joinVersion":room_join_version(r)}
+    except Invalid as e: return jsonify(error=str(e)),400
+    except Exception:
+        app.logger.exception("room_preview")
+        return jsonify(error="部屋情報を取得できません。"),503
     finally:
         if conn: conn.close()
 @app.get("/api/chat/inbox")
