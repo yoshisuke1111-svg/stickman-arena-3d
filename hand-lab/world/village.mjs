@@ -1,6 +1,6 @@
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import {HandEngine,BONES} from '../tracking.mjs?v=2';
-const $=s=>document.querySelector(s),scene=new T.Scene(),cam=new T.PerspectiveCamera(68,1,.035,175),r=new T.WebGLRenderer({antialias:true,alpha:false});
+const $=s=>document.querySelector(s),scene=new T.Scene(),cam=new T.PerspectiveCamera(68,1,.035,175),r=renderer();
 document.body.prepend(r.domElement);scene.add(cam);cam.rotation.order='YXZ';
 function resize(){r.setPixelRatio(Math.min(1.6,devicePixelRatio,Math.sqrt(2300000/(innerWidth*innerHeight))));r.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
 onresize=resize;resize();scene.fog=new T.FogExp2(0xffd8c4,.023);
@@ -16,7 +16,7 @@ function block(x,z,w,d){obstacles.push([x,z,w/2+.23,d/2+.23])}
 function shade(x,z,w,d,y=.023){add('disc',0x697545,x,y,z,w,d,1,-pi/2)}
 function path(x,z,w,d){box(0xd2ab79,x,.012,z,w,.015,d);for(let i=0;i<w*d*.8;i++)rock(pick([0xb8946d,0xe0bd8b]),x+R(-w/2,w/2),.021,z+R(-d/2,d/2),R(.025,.13),.008,R(.02,.08))}
 for(let s of [-1,1]){
- box(0x8c9c57,0,-.55,s*27,105,1.1,46);box(0x6b524d,0,-.53,s*4.1,100,.96,.3);
+ for(let i=-12;i<=12;i++)for(let j=0;j<11;j++)box(0x8c9c57,i*4,-.55,s*(6.1+j*4.2),4,1.1,4.2);box(0x6b524d,0,-.53,s*4.1,100,.96,.3);
  for(let x=-39;x<40;x+=.57)if(Math.abs(x)>1.65)rock(pick([0x69616a,0x837974,0x625f5c]),x,-.22,s*R(3.75,4.15),R(.32,.78),R(.25,.62),R(.3,.65),0,R(0,6));
 }
 path(0,16,3.5,24);path(0,-18,3.6,28);path(0,-10,48,3);path(0,-22,29,3);path(-15,-16,2.5,12);path(12,-16,2.5,12);
@@ -154,3 +154,50 @@ function draw(t){
  r.render(scene,cam);requestAnimationFrame(draw)
 }
 requestAnimationFrame(draw);
+
+// CPU fallback for browsers without WebGL. Cache static world-space triangles.
+function renderer(){
+ const canvas=document.createElement('canvas');
+ if(canvas.getContext('webgl2',{antialias:true})||canvas.getContext('webgl',{antialias:true}))return new T.WebGLRenderer({canvas,antialias:true});
+ const ctx=canvas.getContext('2d'),groups=[],m=new T.Matrix4(),v=new T.Vector3(),col=new T.Color();
+ let last=-100,ready=false;
+ function cache(scene){
+ for(const obj of scene.children){
+ if(!obj.isInstancedMesh||obj===petals)continue;
+ const g=obj.geometry,p=g.attributes.position,idx=g.index;
+ for(let i=0;i<obj.count;i++){
+ obj.getMatrixAt(i,m);obj.getColorAt(i,col);
+ const center=new T.Vector3().setFromMatrixPosition(m),radius=new T.Vector3().setFromMatrixScale(m).length();
+ if(radius<.1&&i%3)continue;
+ const faces=[];
+ for(let j=0;j<(idx?.count||p.count);j+=3){
+ const tri=[0,1,2].map(k=>new T.Vector3().fromBufferAttribute(p,idx?idx.getX(j+k):j+k).applyMatrix4(m));
+ const N=new T.Triangle(...tri).getNormal(new T.Vector3()),light=.65+.34*Math.max(0,N.y)+.22*Math.max(0,-N.x);
+ faces.push({tri,N,color:col.clone().multiplyScalar(light).getStyle()})
+ }
+ groups.push({center,radius,faces})
+ }
+ }}
+ return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render(s,c){
+ const now=performance.now();if(now-last<60)return;last=now;
+ if(!ready){cache(s);ready=true}
+ c.updateMatrixWorld();const w=canvas.width,h=canvas.height,f=h*.5/Math.tan(c.fov*pi/360),queue=[];
+ const bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#9eb1cf');bg.addColorStop(.48,'#ffdfbd');bg.addColorStop(1,'#adac70');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+ function push(tri,color){
+ let a=tri.map(p=>p.clone().applyMatrix4(c.matrixWorldInverse)),points=[];
+ for(let i=0;i<3;i++){let p=a[i],q=a[(i+1)%3];if(p.z<-.04)points.push(p);if((p.z<-.04)!==(q.z<-.04))points.push(p.clone().lerp(q,(-.04-p.z)/(q.z-p.z)))}
+ if(points.length<3)return;
+ let xy=points.map(p=>[w/2-f*p.x/p.z,h/2+f*p.y/p.z]);
+ if(xy.every(p=>p[0]<0)||xy.every(p=>p[0]>w)||xy.every(p=>p[1]<0)||xy.every(p=>p[1]>h))return;
+ queue.push({xy,color,z:points.reduce((sum,p)=>sum-p.z,0)/points.length})
+ }
+ for(const o of groups){
+ v.copy(o.center).applyMatrix4(c.matrixWorldInverse);
+ if(v.z>o.radius||-v.z>50+o.radius||Math.abs(v.x)>-v.z*w/(2*f)+o.radius*2||Math.abs(v.y)>-v.z*h/(2*f)+o.radius*2||o.radius< -v.z*.007)continue;
+ for(const face of o.faces){if(v.copy(c.position).sub(face.tri[0]).dot(face.N)>0)push(face.tri,face.color)}
+ }
+ queue.sort((a,b)=>b.z-a.z);
+ for(const {xy,color,z} of queue){ctx.fillStyle=ctx.strokeStyle=color;ctx.beginPath();for(const p of xy)ctx.lineTo(...p);ctx.closePath();ctx.fill();ctx.lineWidth=.6;ctx.stroke()}
+ for(const rig of rigs){if(!rig.g.visible)continue;ctx.lineWidth=7;ctx.lineCap='round';ctx.strokeStyle='#ffdbbf';for(const [a,b] of BONES){ctx.beginPath();for(const j of [a,b]){let p=rig.joints[j].position;ctx.lineTo(w/2-f*p.x/p.z,h/2+f*p.y/p.z)}ctx.stroke()}}
+ }};
+}
