@@ -1,4 +1,4 @@
-import {loadVRM,saved,settings} from '../avatar/vmodel.mjs?v=2'
+import {loadVRM,saved,settings} from '../avatar/vmodel.mjs?v=3'
 import {voiceInput} from '../avatar/voice.mjs'
 import {camps,elevation,terrain} from './land.mjs'
 const profile=saved(),personal=settings(profile.config),body={height:personal.height/100,radius:.14*personal.height/100*(1+(personal.build-50)*.003)}

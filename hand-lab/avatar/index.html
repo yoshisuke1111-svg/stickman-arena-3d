@@ -9,7 +9,8 @@ body{background:#faf7f4;color:#372943;grid-template-columns:48% 52%}aside{backgr
 <script type=importmap>{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <script type=module>
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'
-import {saved,settings,preset,storage,loadVRM} from './vmodel.mjs?v=2'
+import {saved,settings,preset,storage,loadVRM} from './vmodel.mjs?v=3'
+import {heads,suits} from './assemble.mjs'
 import {people,hair,clothes} from './wardrobe.mjs'
 import {voiceInput} from './voice.mjs'
 const $=s=>document.querySelector(s),c=$('canvas')
@@ -58,7 +59,7 @@ $('#glb').onclick=async e=>{
  }catch(err){$('#status').textContent='書き出し失敗 '+err.message}finally{btn.disabled=false}
 }
 const fields={
- 'キャラ':{},
+ '素体':{},
  '顔':{jaw:'輪郭の幅',eyeWidth:'目幅',tilt:'目尻の傾き',smile:'微笑み',eyes:'目を見開く',brows:'眉の表情',lip:'口角',gaze:'視線の動き',iris:'瞳の色'},
  '髪':{hair:'髪の色',bangs:'前髪の長さ',tailLength:'結び髪の長さ',volume:'結び髪の広がり',tint:'全体の染色濃度'},
  '服':{outfit:'服の色',hem:'裾の長さ',boots:'靴の色',tint:'全体の染色濃度'},
@@ -66,8 +67,9 @@ const fields={
  '揺れ':{locks:'髪の揺れ',fabric:'袖・裾の揺れ',damping:'収まりの速さ'}
 }
 const categories={'キャラ':['person',people.map(p=>p.name)],'髪':['style',hair.map(p=>p[0])],'服':['dress',clothes.map(p=>p[0])]}
-function grid(){
- const [key,names]=categories[vrTab],cards=document.createElement('div')
+function grid([key,names]){
+ const modelGrid=key==='base'||key==='suit'
+ const cards=document.createElement('div')
  cards.className='cards'
  const selected=vrConfig[key]
  const heading=document.createElement('div')
@@ -75,7 +77,10 @@ function grid(){
  const skip=step=>{const b=document.createElement('button');b.textContent=step===1?'次 ›':'‹ 前';b.onclick=()=>pick((selected+step+names.length)%names.length);return b}
  heading.prepend(skip(-1));heading.append(skip(1))
  function pick(i){
-  if(key==='person')vrConfig=settings({...preset,...people[i].config})
+  if(pending)return
+  if(key==='base')return change('sample',null,true,{...settings(),base:i,suit:i,tint:0,height:vrConfig.height},'素体')
+  if(key==='suit')return change('sample',null,true,{...vrConfig,suit:i,dress:0,hem:preset.hem},'服')
+  if(key==='person')vrConfig=settings({...preset,...people[i].config,suit:vrConfig.suit})
   else {vrConfig[key]=i;if(key==='dress'){vrConfig.outfit=people[i].config.outfit;vrConfig.tint=93}}
   vrDirty=true;vrControls()
  }
@@ -84,6 +89,8 @@ function grid(){
   b.type='button';b.setAttribute('aria-pressed',selected===i);b.dataset.index=i
   thumb.style.backgroundImage='url(./'+key+'.webp)'
   thumb.style.backgroundPosition=(i%7*100/6)+'% '+Math.floor(i/7)*50+'%'
+  if(modelGrid)thumb.style.backgroundSize='700% 100%'
+  if(key==='suit'){thumb.style.backgroundSize='700% 500%';thumb.style.backgroundPositionY=(vrConfig.base*25)+'%'}
   b.append(thumb,name);b.onclick=()=>pick(i);cards.append(b)
  })
  $('section').append(heading,cards)
@@ -94,21 +101,33 @@ const selectModel=$('#source'),notice=$('#notice')
 function vrControls(){
  $('nav').replaceChildren();$('section').replaceChildren()
  for(const name in fields){
-  if(mode==='file'&&name==='キャラ')continue
+  if(mode==='file'&&name==='素体')continue
   const b=document.createElement('button');b.textContent=name;b.setAttribute('aria-pressed',name===vrTab)
-  b.onclick=()=>{vrTab=name;demoStart=null;focusView(name==='顔'||name==='髪');vrControls();scrollTo(0,0)}
+  b.onclick=()=>{vrTab=name;if(mode==='sample')notice.textContent=heads[vrConfig.base]+' × '+suits[vrConfig.suit]+(name==='服'?'　衣装ごとに体格も変わります':name==='素体'?'　素体を選ぶと専用の服に戻ります':'');demoStart=null;focusView(name==='素体'||name==='顔'||name==='髪');vrControls();scrollTo(0,0)}
   $('nav').append(b)
  }
- if(mode==='sample'&&categories[vrTab])grid()
+ if(mode==='sample'){
+  if(vrTab==='素体'){
+   grid(['base',heads])
+   if(!vrConfig.base){$('section').append('花霞のアレンジ');grid(categories['キャラ'])}
+  }
+  if(vrTab==='服'){
+   grid(['suit',suits])
+   if(!vrConfig.suit){$('section').append('フレアのアレンジ');grid(categories['服'])}
+  }
+  if(vrTab==='髪'&&!vrConfig.base)grid(categories['髪'])
+ }
  for(const [k,title] of Object.entries(fields[vrTab])){
   if(mode==='file'&&['tilt','eyes','brows','lip','jaw','eyeWidth','bangs','tailLength','volume','hem'].includes(k))continue
+  if(mode==='sample'&&((vrConfig.base&&['jaw','eyeWidth','tilt','tailLength','volume','bangs'].includes(k))||(vrConfig.suit&&k==='hem')))continue
   const row=document.createElement('label'),text=document.createElement('span'),el=document.createElement('input')
   el.name=k;el.setAttribute('aria-label',title)
   if(typeof vrConfig[k]==='string')el.type='color'
   else {el.type='range';el.min=k==='height'?130:0;el.max=k==='height'?205:100}
   el.value=vrConfig[k]
   const show=()=>text.textContent=title+(el.type==='range'?'　'+el.value:'')
-  el.oninput=()=>{vrConfig[k]=el.type==='range'?+el.value:el.value;vrDirty=true;show()}
+  el.oninput=()=>{vrConfig[k]=el.type==='range'?+el.value:el.value;if(el.type==='color'&&!vrConfig.tint){vrConfig.tint=78;const t=$('input[name=tint]');if(t){t.value=78;t.oninput()}}
+   vrDirty=true;show()}
   show();row.append(text,el);$('section').append(row)
  }
  if(vrTab==='揺れ'){
@@ -119,30 +138,31 @@ function vrControls(){
 }
 
 let demoStart=null
-async function change(next,file,keep=false){
+async function change(next,file,keep=false,config=vrConfig,tab='素体'){
  const id=++revision
- pending=true;$('#save').disabled=true;notice.textContent='モデルを準備中…'
+ pending=true;$('main').inert=true;$('#save').disabled=true;notice.textContent='モデルを準備中…'
  try{
   if(!r)throw Error('VRM には WebGL 2 が必要です')
-  const nextConfig=next==='file'&&file&&!keep?{...vrConfig,tint:0}:vrConfig
+  const nextConfig=next==='file'&&file&&!keep?{...config,tint:0}:config
   const replacement=await loadVRM(T,next,nextConfig,file)
   if(id!==revision){replacement?.dispose();return}
   vrConfig=nextConfig;demoStart=null;angle=tilt=0;mode=next;selectModel.value=mode;currentFile=file
   $('#glb').hidden=mode==='file'
-  $('#act').value='待機';focusView(mode==='file');vrTab=mode==='file'?'顔':'キャラ'
+  $('#act').value='待機';vrTab=mode==='file'?'顔':tab;focusView(vrTab!=='服')
   sun.intensity=1.55;rim.intensity=.4;fill.intensity=1.5
   rig?.dispose();rig=replacement;scene.add(rig.root);vrDirty=false;vrControls()
-  notice.textContent=mode==='sample'?'VRoid Project · HairSample_Female（CC0）':'端末内に保存。色や揺れはモデルの対応部位に反映されます。'
+  notice.textContent=mode==='sample'?heads[vrConfig.base]+' × '+suits[vrConfig.suit]+(vrTab==='服'?'　衣装ごとに体格も変わります':'　素体を選ぶと専用の服に戻ります'):'端末内に保存。色や揺れはモデルの対応部位に反映されます。'
  }catch(e){
   if(id!==revision)return
   selectModel.value=mode;notice.textContent='読込失敗 · '+e.message
- }finally{if(id===revision){pending=false;$('#save').disabled=false}}
+ }finally{if(id===revision){pending=false;$('main').inert=false;$('#save').disabled=false}}
 }
 selectModel.onchange=()=>{if(selectModel.value==='file'){selectModel.value=mode;$('#modelFile').click()}else change(selectModel.value)}
 $('#modelFile').onchange=e=>{const f=e.target.files[0];if(f)change('file',f);e.target.value=''}
 $('#replace').onclick=()=>$('#modelFile').click()
 $('#reset').onclick=()=>{
- if(vrTab==='キャラ')vrConfig=settings()
+ if(vrTab==='素体')return change('sample',null,true,settings())
+ else if(vrTab==='服'&&mode==='sample')return change('sample',null,true,{...vrConfig,suit:vrConfig.base,dress:0,hem:preset.hem,tint:0},'服')
  else {
   for(const k in fields[vrTab])vrConfig[k]=preset[k]
   if(categories[vrTab])vrConfig[categories[vrTab][0]]=0
@@ -165,7 +185,7 @@ $('#load').onclick=()=>$('#file').click()
 $('#file').onchange=async e=>{try{
  let f=e.target.files[0];if(f.size>16000)throw Error()
  let d=JSON.parse(await f.text())
- if(d.version===2&&d.config){vrConfig=settings(d.config);if(d.source==='file'&&mode!=='file'){notice.textContent='元の VRM を選んでください';$('#modelFile').click()}else await change(d.source==='file'?'file':'sample',currentFile,true)}
+ if(d.version===2&&d.config){const restored=settings(d.config);if(d.source==='file'&&mode!=='file'){vrConfig=restored;notice.textContent='元の VRM を選んでください';$('#modelFile').click()}else await change(d.source==='file'?'file':'sample',currentFile,true,restored)}
  else throw Error()
 }catch{notice.textContent='形式が違います'}e.target.value=''}
 if(!r){notice.textContent='WebGL 2 を有効にしてください';$('#save').disabled=true}

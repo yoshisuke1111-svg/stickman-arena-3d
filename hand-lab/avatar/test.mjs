@@ -27,3 +27,33 @@ for(const [id,catalog,transform] of [[2,hair,coiffure],[1,clothes,garment]]){
  assert.equal(unique.size,21)
 }
 console.log('21 character settings, 21 hair shapes and 21 clothing shapes passed')
+
+import {models,heads,suits,assemble} from './assemble.mjs'
+const files=models.map(name=>new Uint8Array(gunzipSync(readFileSync(new URL('../models/'+name+'.vrm.gz',import.meta.url)))).buffer)
+function meshHash(file,index){
+ const n=new DataView(file).getUint32(12,true)
+ const asset=JSON.parse(new TextDecoder().decode(new Uint8Array(file,20,n)))
+ assert.equal(n+28+asset.buffers[0].byteLength,file.byteLength)
+ const h=createHash('sha256')
+ for(const p of asset.meshes[index].primitives){
+  if(/HairBack/.test(asset.materials[p.material].name))continue
+  const a=asset.accessors[p.attributes.POSITION],v=asset.bufferViews[a.bufferView]
+  h.update(new Uint8Array(file,n+28+(v.byteOffset||0)+(a.byteOffset||0),a.count*12))
+  assert(asset.materials[p.material]&&asset.extensions.VRM.materialProperties[p.material])
+ }
+ for(const s of asset.skins){
+  assert.equal(s.joints.length,asset.accessors[s.inverseBindMatrices].count)
+  assert(s.joints.every(id=>asset.nodes[id]))
+ }
+ return h.digest('hex')
+}
+const faces=heads.map((_,i)=>meshHash(files[i],0)),outfits=suits.map(()=>new Set())
+assert.equal(new Set(faces).size,heads.length)
+for(let base=0;base<heads.length;base++)for(let suit=0;suit<suits.length;suit++){
+ const file=base===suit?files[base]:assemble(files[base],files[suit])
+ assert.equal(meshHash(file,0),faces[base])
+ outfits[suit].add(meshHash(file,1))
+ assert.equal(settings({base,suit}).suit,suit)
+}
+assert(outfits.every(h=>h.size===1))
+console.log('Checked 35 combinations and 5 distinct face meshes')

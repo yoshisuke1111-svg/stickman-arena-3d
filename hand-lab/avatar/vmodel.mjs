@@ -1,6 +1,7 @@
+import {models,heads,assemble} from './assemble.mjs'
 import {parts,coiffure,garment,printDress} from './wardrobe.mjs'
 // Model bytes stay in this origin. Only load single-file VRMs with embedded resources.
-export const preset={person:0,style:0,dress:0,build:50,tilt:50,jaw:50,eyeWidth:55,bangs:45,tailLength:68,volume:53,hem:61,height:164,hair:'#643f76',iris:'#36b9d0',outfit:'#895170',boots:'#51395f',tint:78,eyes:15,brows:12,lip:30,smile:7,gaze:45,locks:70,fabric:56,damping:55}
+export const preset={base:0,suit:0,person:0,style:0,dress:0,build:50,tilt:50,jaw:50,eyeWidth:55,bangs:45,tailLength:68,volume:53,hem:61,height:164,hair:'#643f76',iris:'#36b9d0',outfit:'#895170',boots:'#51395f',tint:78,eyes:15,brows:12,lip:30,smile:7,gaze:45,locks:70,fabric:56,damping:55}
 export function settings(data){
  let o={...preset}
  for(const [k,v] of Object.entries(o)){
@@ -9,6 +10,8 @@ export function settings(data){
   else if(Number.isFinite(x))o[k]=Math.max(k==='height'?130:0,Math.min(k==='height'?205:100,x))
  }
  for(const k of ["person","style","dress"])o[k]=Math.min(20,Math.round(o[k]))
+ o.base=Math.min(heads.length-1,Math.round(o.base))
+ o.suit=Math.min(models.length-1,Math.round(o.suit))
  return o
 }
 export function saved(){
@@ -26,22 +29,24 @@ export async function storage(file){
   tx.oncomplete=()=>ok(req.result);tx.onabort=()=>fail(tx.error)
  })}finally{db.close()}
 }
-let cached
-async function sample(){
- if(!cached){
-  const response=await fetch(new URL('../models/hana.vrm.gz',import.meta.url))
+const cache=new Map()
+async function sample(i){
+ if(!cache.has(i)){
+  const response=await fetch(new URL('../models/'+models[i]+'.vrm.gz',import.meta.url))
   if(!response.ok)throw Error('モデルがありません')
   const bytes=await response.arrayBuffer()
-  cached=new Uint8Array(bytes)[0]===31?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():bytes
+  if(cache.size>=2)cache.delete(cache.keys().next().value)
+  cache.set(i,new Uint8Array(bytes)[0]===31?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():bytes)
  }
- return cached
+ return cache.get(i)
 }
 const classify=name=>/hair|髪|眉|brow/i.test(name)?'hair':/iris|瞳/i.test(name)?'iris':/shoe|boot|靴/i.test(name)?'boots':/cloth|tops|dress|skirt|服/i.test(name)?'outfit':null
 export async function loadVRM(T,src,config,file){
  const custom=src==='file'
  if(custom&&!file)file=await storage()
  if(custom&&(!file||file.size>48*1024*1024))throw Error('48MB 以下の VRM を選んでください')
- const bytes=custom?await file.arrayBuffer():await sample()
+ const {base,suit}=settings(config),hanaFace=!custom&&base===0,hanaDress=!custom&&suit===0
+ const bytes=custom?await file.arrayBuffer():base===suit?await sample(base):assemble(...await Promise.all([sample(base),sample(suit)]))
  const header=new DataView(bytes)
  if(header.getUint32(0,true)!==0x46546c67)throw Error('VRM 形式を確認してください')
  const len=header.getUint32(12,true),json=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,len)))
@@ -75,10 +80,10 @@ export async function loadVRM(T,src,config,file){
   m.map=tex;if(m.shadeMultiplyTexture===orig||m.shadeMultiplyTexture?.image===orig.image)m.shadeMultiplyTexture=tex
  }
  // Authored against HairSample_Female's bind pose in metres, never an arbitrary upload.
- const surfaces=new Map(),labels=custom?[]:[null,parts(json,bytes,len+28,1),parts(json,bytes,len+28,2)]
+ const surfaces=new Map(),labels=[null,hanaDress&&parts(json,bytes,len+28,1),hanaFace&&parts(json,bytes,len+28,2)]
  if(!custom)model.traverse(o=>{
   const id=gltf.parser.associations.get(o)?.meshes,attr=o.geometry?.attributes.position
-  if(!attr||id==null||surfaces.has(attr))return
+  if(!(id===1?hanaDress:hanaFace&&id<=2)||!attr||id==null||surfaces.has(attr))return
   const source=json.meshes[id].primitives[0].attributes.POSITION
   if(attr.count===json.accessors[source].count)surfaces.set(attr,{id,source,base:attr.array.slice()})
  })
@@ -113,7 +118,7 @@ export async function loadVRM(T,src,config,file){
   for(const [k,i] of Object.entries(o.morphTargetDictionary))for(const [suffix,key] of [['EYE_Surprised','eyes'],['BRW_Fun','brows'],['MTH_Up','lip']])if(k.endsWith(suffix))expressions.push({o,i,key})
  })
  const joints=[...(vrm.springBoneManager?.joints||[])].map(j=>{
-  const part=/skirt|sleeve|cloth|裾|袖|スカート/i.test(j.bone.name)?'fabric':/hair|髪|tail/i.test(j.bone.name)?'locks':null
+  const part=/hood|skirt|sleeve|cloth|裾|袖|スカート/i.test(j.bone.name)?'fabric':/hair|髪|tail/i.test(j.bone.name)?'locks':null
   return {j,part,restQ:j.bone.quaternion.clone(),shown:j.bone.quaternion.clone(),stiff:j.settings.stiffness,drag:j.settings.dragForce}
  })
  model.updateMatrixWorld(true)
@@ -136,7 +141,7 @@ export async function loadVRM(T,src,config,file){
      output.data[i+n]=input[i+n]*(1-t)+v*t
     }
    }
-   ctx.putImageData(output,0,0);if(!custom&&group==="outfit")printDress(ctx,a);tex.needsUpdate=true
+   ctx.putImageData(output,0,0);if(hanaDress&&group==="outfit")printDress(ctx,a);tex.needsUpdate=true
   }
   for(const {j,part,stiff,drag} of joints)if(part){
    j.settings.stiffness=Math.max(.1,stiff)*(2.8-2.32*a[part]/100)
@@ -221,7 +226,7 @@ export async function loadVRM(T,src,config,file){
   }
   j.buffers[0].byteLength=size
   const ext=j.extensions.VRM
-  ext.meta.title='Hanagasumi / HairSample_Female edit'
+  ext.meta.title='Hanagasumi / '+models[base]+' + '+models[suit]
   for(const g of ext.secondaryAnimation.boneGroups){
    if(g.comment==='Bust')continue
    const part=g.comment?'fabric':'locks'
