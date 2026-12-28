@@ -1,9 +1,10 @@
+import {loadVRM,saved,settings} from '../avatar/vmodel.mjs?v=1'
 import {softwareAvatar} from '../avatar/software.mjs'
 import {voiceInput} from '../avatar/voice.mjs'
-import {createAvatar} from '../avatar/rig.mjs?v=2'
+import {createAvatar} from '../avatar/rig.mjs?v=3'
 import {readAvatar,dimensions} from '../avatar/avatar.mjs?v=4'
 import {camps,elevation,terrain} from './land.mjs'
-const avatar=readAvatar(),body=dimensions(avatar)
+const profile=saved(),personal=settings(profile.config),avatar=readAvatar(),body=dimensions(profile.source&&profile.source!=='classic'?{...avatar,height:personal.height,build:100}:avatar)
 let cfg={hour:16,weather:'晴れ',season:'春',mist:12,speed:3.35,eye:160,x:0,z:12,objects:[]}
 try{cfg=JSON.parse(localStorage.getItem('hana-world'))||cfg}catch{}
 const getConfig=()=>fetch('https://hanagasumi-control.onrender.com/world',{cache:'no-store'}).then(r=>r.json()).then(d=>d.state)
@@ -149,8 +150,15 @@ function clear(a,b){return Math.max(Math.abs(a),Math.abs(b))<500-body.radius&&(M
 function safeSpawn(){if(clear(x,z))return;for(let d=1;d<700;d++)for(let j=0;j<16;j++){let a=x+d*Math.cos(j*pi/8),b=z+d*Math.sin(j*pi/8);if(clear(a,b)){x=a;z=b;return}}}
 safeSpawn()
 const layer=$('#actor'),ctx=layer.getContext('2d')
-const avatarRig=createAvatar(T,avatar),actor=avatarRig.root,raster=softwareAvatar(T),level=voiceInput($('#mic'))
+let avatarRig=createAvatar(T,avatar),actor=avatarRig.root
+const raster=softwareAvatar(T),level=voiceInput($('#mic'))
 scene.add(actor)
+if(profile.source&&profile.source!=='classic'&&r.isWebGLRenderer){
+ loadVRM(T,profile.source,personal).then(next=>{
+  next.root.visible=actor.visible;next.root.position.copy(actor.position);next.root.rotation.copy(actor.rotation)
+  avatarRig.dispose();avatarRig=next;actor=next.root;scene.add(actor)
+ }).catch(()=>{$('#help').textContent='VRMを読み込めないため従来モデルを表示しています'})
+}
 let facing=Math.PI
 const footShadow=new T.Mesh(new T.CircleGeometry(body.radius*1.4,20).rotateX(-pi/2),new T.MeshBasicMaterial({color:0x221729,transparent:true,opacity:.28}))
 scene.add(footShadow)

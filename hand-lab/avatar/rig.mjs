@@ -319,13 +319,36 @@ export function createAvatar(T,settings){
  const skinMesh=new T.SkinnedMesh(g,mat),skeleton=new T.Skeleton(bones)
  skinMesh.name='Hana';skinMesh.frustumCulled=false
  root.add(skinMesh);skinMesh.add(hips);skinMesh.bind(skeleton)
+ const clothRest=p.array.slice(startCloth*3,endCloth*3)
+ let lastTime=null,lastYaw=0,twist=0,omega=0,bendHair=0,bendSpeed=0,fold=0,foldSpeed=0
  function update(t,action='待機',voice=0){
   const run=action==='走行',sit=action==='着席',wave=action==='手振り',stride=run?.81:action==='歩行'?.5:0
   const phase=t*(run?10:6.5),step=Math.sin(phase)*stride*(wide?.68:1),breath=Math.sin(t*2.3)
   hips.position.y=(H+(sit?-L:0)-Math.abs(step)*L*.19)*unit
   chest.rotation.set(run?.13:breath*.016,-step*.18,0)
   head.rotation.set(breath*.026,Math.sin(t*1.5)*.065,wave?.12:0)
-  back.rotation.set(-.04-.04*breath-.15*stride,0,step*.09)
+  const elapsed=t-lastTime,delta=root.rotation.y-lastYaw
+  let dt=elapsed,rot=Math.atan2(Math.sin(delta),Math.cos(delta))
+  if(lastTime===null||dt<=0||dt>.2||Math.abs(rot)>1){
+   dt=0;twist=omega=bendHair=bendSpeed=fold=foldSpeed=0
+  }
+  lastTime=t;lastYaw=root.rotation.y
+  const n=Math.max(1,Math.ceil(dt*120)),h=dt/n,speed=T.MathUtils.clamp(rot/Math.max(.002,dt),-5,5)
+  for(let i=0;i<n;i++){
+   omega+=h*(88*(-.085*speed+step*.14-twist)-10*omega);twist+=omega*h
+   bendSpeed+=h*(72*(.036+.14*stride+.026*breath+.051*Math.abs(step)-bendHair)-9*bendSpeed);bendHair+=bendSpeed*h
+   foldSpeed+=h*(126*(.072*speed-.07*step-fold)-15*foldSpeed);fold+=foldSpeed*h
+  }
+  back.rotation.set(bendHair,twist,-twist*.33)
+  if(skirt){
+   for(let i=startCloth;i<endCloth;i++){
+    const k=(i-startCloth)*3,x=clothRest[k],y=clothRest[k+1],z=clothRest[k+2]
+    const ratio=T.MathUtils.smoothstep(570-y/unit,55,wide?396:264),a=fold*ratio
+    const cs=Math.cos(a),sn=Math.sin(a)
+    p.setXYZ(i,x*cs+z*sn,y+Math.abs(a)*.03,z*cs-x*sn-ratio*stride*.018)
+   }
+   p.needsUpdate=true
+  }
   mouth.scale.y=Math.max(a.face==='驚き'?1:.08,Math.min(1,voice)*1.6)
   const blink=Math.max(.045,Math.min(1,Math.abs((t+1.2)%3.7-1.85)*11))
   sash.rotation.x=0
