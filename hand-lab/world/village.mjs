@@ -1,7 +1,7 @@
 import {softwareAvatar} from '../avatar/software.mjs'
 import {voiceInput} from '../avatar/voice.mjs'
-import {createAvatar} from '../avatar/rig.mjs?v=1'
-import {readAvatar,dimensions} from '../avatar/avatar.mjs?v=3'
+import {createAvatar} from '../avatar/rig.mjs?v=2'
+import {readAvatar,dimensions} from '../avatar/avatar.mjs?v=4'
 import {camps,elevation,terrain} from './land.mjs'
 const avatar=readAvatar(),body=dimensions(avatar)
 let cfg={hour:16,weather:'晴れ',season:'春',mist:12,speed:3.35,eye:160,x:0,z:12,objects:[]}

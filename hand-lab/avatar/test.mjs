@@ -1,5 +1,5 @@
 import {createAvatar} from './rig.mjs'
-import {normalize,choices} from './avatar.mjs'
+import {normalize,choices,ranges,defaults} from './avatar.mjs'
 import {softwareAvatar} from './software.mjs'
 import assert from 'node:assert/strict'
 const T=await import(process.argv[2]||'three')
@@ -29,3 +29,15 @@ for(let i=0;i<12;i++){
  rig.dispose()
 }
 console.log('12 bodies, 60 clips, 900 poses, 36 rendered views OK')
+for(const i of [0,1]){
+ const a=normalize(Object.fromEntries(Object.entries(ranges).map(([key,r])=>[key,r[i]])))
+ const rig=createAvatar(T,a),g=rig.root.children[0].geometry
+ for(const attr of Object.values(g.attributes))assert(attr.array.every(Number.isFinite))
+ assert.deepEqual(normalize(JSON.parse(JSON.stringify(a))),a)
+ rig.dispose()
+}
+const old=normalize({hair:'ボブ',height:177,glasses:true})
+assert.equal(old.height,177)
+assert.equal(old.fringe,defaults.fringe)
+assert.equal(old.glasses,true)
+console.log('Extreme settings and legacy JSON OK')
