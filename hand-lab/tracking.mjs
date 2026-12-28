@@ -76,35 +76,150 @@ export function syntheticHand(cx=0,cy=-.08,z=-.55,side=1,curl=0){
   }
   return p;
 }
+// v2: independent observation/pose quality, camera-ray fallback, stable identity,
+// adaptive smoothing and anatomical length constraints. All times are milliseconds.
+export const TRACKING={holdMs:180,expireMs:450,maxDepthSpeed:1.8,maxRootSpeed:3.0,depthOutlier:.28,collisionResidual:18,calibrationFrames:24};
+const PARENTS=[-1,0,1,2,3,0,5,6,7,0,9,10,11,0,13,14,15,0,17,18,19];
+const PALM_EDGES=[[0,5],[0,9],[0,13],[0,17],[5,17],[5,13],[9,17]];
+const nominal=syntheticHand(0,0,0,1,0);
+const nominalWidth=dist(nominal[5],nominal[17]);
+const med=a=>{if(!a.length)return null;const b=[...a].sort((x,y)=>x-y);return b[Math.floor(b.length/2)];};
+const xyValid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+const len2=(a,b,K)=>Math.hypot((a.x-b.x)*K.w/K.fx,(a.y-b.y)*K.h/K.fy);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const mix=(a,b,t)=>({x:lerp(a.x,b.x,t),y:lerp(a.y,b.y,t),z:lerp(a.z,b.z,t)});
+const rootLimit=(a,b,max)=>{const d=dist(a,b);return d>max?mix(a,b,max/d):b;};
+function lengths(points){return PARENTS.map((p,i)=>p<0?0:dist(points[p],points[i]));}
+export function constrainBones(points,reference,previous){
+ const out=[{...points[0]}];
+ for(let i=1;i<21;i++){
+  const p=PARENTS[i],a=points[p],b=points[i],l=dist(a,b);
+  let dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,d=l;
+  if(d<1e-7&&previous){dx=previous[i].x-previous[p].x;dy=previous[i].y-previous[p].y;dz=previous[i].z-previous[p].z;d=Math.hypot(dx,dy,dz);}
+  if(d<1e-7){dx=nominal[i].x-nominal[p].x;dy=nominal[i].y-nominal[p].y;dz=0;d=Math.hypot(dx,dy)||1;}
+  const k=reference[i]/d;
+  out.push({x:out[p].x+dx*k,y:out[p].y+dy*k,z:out[p].z+dz*k});
+ }
+ return out;
+}
+function boneReference(world,width,old,good){
+ const base=lengths(nominal).map(x=>x*width/nominalWidth);
+ const span=world?.length===21&&world.every(finite)?dist(world[5],world[17]):0;
+ if(!good||span<.015)return old||base;
+ const actual=lengths(world).map((x,i)=>clamp(x*width/span,base[i]*.55,base[i]*1.55));
+ return old?old.map((x,i)=>lerp(x,actual[i],.08)):actual;
+}
+function observation(image,world,K,width,prev){
+ const size=med(PALM_EDGES.map(([a,b])=>len2(image[a],image[b],K)).filter(v=>v>.004));
+ const normalized=image.map(p=>({x:p.x,y:p.y,z:Number.isFinite(p.z)?p.z:0}));
+ const pose=solvePose(normalized,world,K,width);
+ const modelOK=world?.length===21&&world.every(finite)&&dist(world[5],world[17])>.015;
+ const span=modelOK?dist(world[5],world[17]):0;
+ const ratioDepth=prev&&size&&prev.size?prev.rootDepth*clamp(prev.size/size,.83,1.2):null;
+ const approx=width*.95/Math.max(.015,size||.1);
+ let depth=pose?.valid?-pose.points[0].z:(ratioDepth??approx);
+ let source=pose?.valid?'fit':'ray';
+ let reason=pose?.valid?'ok':pose?'reprojection':'world-or-depth';
+ if(prev&&source==='fit'&&Math.abs(depth-prev.rootDepth)>Math.max(TRACKING.depthOutlier,prev.rootDepth*.4)&&ratioDepth&&Math.abs(depth-ratioDepth)>.14){
+  source='ray';reason='depth-outlier';depth=ratioDepth;
+ }
+ depth=clamp(depth,LIMITS.minDepth,LIMITS.maxDepth);
+ // Both fit and fallback are anchored to the actual image rays. Fit provides
+ // relative depth; fallback uses the image model's relative z, not absolute z.
+ const p=normalized.map((v,i)=>{
+  let dz;
+  if(source==='fit')dz=-pose.points[i].z+pose.points[0].z;
+  else if(modelOK)dz=(world[i].z-world[0].z)*width/span;
+  else dz=(v.z-normalized[0].z)*depth*K.w/K.fx;
+  dz=clamp(dz,-width*1.7,width*1.7);
+  const z=clamp(depth+dz,.075,3);
+  return {x:(v.x*K.w-K.cx)/K.fx*z,y:-(v.y*K.h-K.cy)/K.fy*z,z:-z};
+ });
+ return {points:p,depth,size,source,reason,residualPx:pose?.residualPx??null,modelOK};
+}
+function stats(){return {frames:0,detected:0,world:0,fit:0,ray:0,held:0,invalid:0,missing:0,depthOutliers:0,maxStepMm:0,sumStep2:0,steps:0,maxBoneErrorMm:0};}
+export function collisionEligible(hand){return hand?.collisionOK!==false;}
 export class HandEngine{
-  constructor(){this.tracks=new Map();this.frame={timestamp:0,hands:[]};this.config={palmWidth:.075,hfov:65,tau:.028,mirror:false};}
-  reset(){this.tracks.clear();this.frame={timestamp:0,hands:[]};}
-  update(result,w,h,t){
-    const K=intrinsics(w,h,this.config.hfov),next=[];
-    // Nearest wrist association with handedness preference, robust to changing output order.
-    const used=new Set();
-    for(let i=0;i<(result.landmarks||[]).length;i++){
-      const tag=(result.handedness||result.handednesses||[])[i]?.[0];
-      const label=tag?.categoryName||'Unknown',score=tag?.score??0;
-      const image=result.landmarks[i],pose=solvePose(image,result.worldLandmarks?.[i],K,this.config.palmWidth);
-      if(!pose||!pose.valid||score<LIMITS.minScore)continue;
-      const raw=pose.points.map(p=>({...p,x:p.x*(this.config.mirror?-1:1)}));
-      let id=null,best=.24;
-      for(const [key,old] of this.tracks){
-        if(used.has(key)||t-old.t>250)continue;
-        const cost=dist(old.raw[0],raw[0]);
-        const penalty=old.label!==label ? .035:0;
-        if(cost+penalty<best){best=cost+penalty;id=key;}
-      }
-      if(!id){id=label;let suffix=2;while(used.has(id)||this.tracks.has(id)){id=label+'-'+suffix++;}}
-      const prev=this.tracks.get(id),dt=prev?(t-prev.t)/1000:0;
-      const points=smoothPoints(prev?.points,raw,dt,this.config.tau);
-      const velocity=prev&&dt>0&&dt<.25?dist(prev.points[0],points[0])/dt:null;
-      const hand={id,label,score,depth:pose.depth,residualPx:pose.residualPx,raw,points,velocity,normal:palmNormal(points),image,t};
-      this.tracks.set(id,hand);used.add(id);next.push(hand);
-    }
-    for(const [id,v] of this.tracks)if(t-v.t>250)this.tracks.delete(id);
-    // Lost hands are not emitted (no ghost collisions).
-    this.frame={timestamp:t,hands:next};return this.frame;
+ constructor(){this.config={palmWidth:.075,hfov:65,tau:.028,mirror:false};this.reset();}
+ reset(){this.tracks=new Map();this.sequence=0;this.stats=stats();this.frame={timestamp:0,hands:[],diagnostics:{detected:0,world:0,fit:0,ray:0,held:0,missing:0,stats:{...this.stats}}};}
+ expire(t){
+  const hands=[];
+  for(const [id,track] of this.tracks){
+   if(t-track.t>TRACKING.expireMs){this.tracks.delete(id);continue;}
+   if(t-track.t<=TRACKING.holdMs)hands.push({...track,state:'held',collisionOK:false,ageMs:t-track.t,velocity:null});
   }
+  return hands;
+ }
+ update(result,w,h,t){
+  const K=intrinsics(w,h,this.config.hfov),next=[],used=new Set();
+  const d={detected:result.landmarks?.length||0,world:0,fit:0,ray:0,held:0,invalid:0,missing:0,depthOutliers:0};
+  const detections=[];
+  for(let i=0;i<d.detected;i++){
+   const image=result.landmarks[i],world=result.worldLandmarks?.[i];
+   if(world?.length===21&&world.every(finite))d.world++;
+   if(image?.length!==21||!image.every(xyValid)){d.invalid++;continue;}
+   const tag=(result.handedness||result.handednesses||[])[i]?.[0];
+   detections.push({image,world,label:tag?.categoryName||'Unknown',score:tag?.score??0});
+  }
+  // Match in image space, not unreliable absolute depth. Exhaustive assignment
+  // for the two hands avoids greedy identity swaps when result order changes.
+  const old=[...this.tracks.values()].filter(v=>t-v.t<=TRACKING.expireMs);
+  let best=Infinity,assignment=[];
+  function match(i,ids,cost){
+   if(i===detections.length){if(cost<best){best=cost;assignment=ids;}return;}
+   const cur=detections[i];
+   match(i+1,[...ids,null],cost+.27);
+   for(const prev of old){
+    if(ids.includes(prev.id))continue;
+    const p=prev.image[0],q=cur.image[0],gap=Math.hypot(p.x-q.x,p.y-q.y);
+    if(gap>.55)continue;
+    const penalty=cur.score>.75&&prev.label!==cur.label&&cur.label!=='Unknown'?.10:0;
+    match(i+1,[...ids,prev.id],cost+gap+penalty);
+   }
+  }
+  match(0,[],0);
+  for(let i=0;i<detections.length;i++){
+   const {image,world,label,score}=detections[i];
+   const id=assignment[i]??'hand-'+(++this.sequence),prev=this.tracks.get(id);
+   const obs=observation(image,world,K,this.config.palmWidth,prev);
+   d[obs.source]++;if(obs.reason==='depth-outlier')d.depthOutliers++;
+   const raw=obs.points.map(p=>({...p,x:p.x*(this.config.mirror?-1:1)}));
+   const dt=prev?clamp((t-prev.t)/1000,.001,.18):0;
+   const age=prev?t-prev.t:0,good=obs.source==='fit'&&obs.residualPx<=TRACKING.collisionResidual;
+   const stable=prev?.calibrationSamples??0;
+   const ref=boneReference(world,this.config.palmWidth,prev?.reference,good&&stable<TRACKING.calibrationFrames);
+   let filtered=raw;
+   if(prev){
+    // Depth is rate-limited independently; a noisy depth estimate cannot drag
+    // the entire hand across the room. Fast coherent movement reduces smoothing.
+    const root=raw[0],p=prev.points[0],goal={...root,z:clamp(root.z,p.z-TRACKING.maxDepthSpeed*dt,p.z+TRACKING.maxDepthSpeed*dt)};
+    const limited=rootLimit(p,goal,TRACKING.maxRootSpeed*dt);
+    const speed=dist(p,limited)/dt;
+    const tau=clamp(this.config.tau*(1+1.4/(1+speed*7)),.007,.22);
+    const a=1-Math.exp(-dt/(tau/(1+speed*2.5))),b=1-Math.exp(-dt/Math.max(.008,this.config.tau/(1+speed*2)));
+    const sm=mix(p,limited,a);
+    filtered=raw.map((q,j)=>{
+      const oldRel={x:prev.points[j].x-p.x,y:prev.points[j].y-p.y,z:prev.points[j].z-p.z};
+      const rel={x:q.x-root.x,y:q.y-root.y,z:q.z-root.z};
+      const v=mix(oldRel,rel,b);return {x:sm.x+v.x,y:sm.y+v.y,z:sm.z+v.z};
+    });
+   }
+   let points=constrainBones(filtered,ref,prev?.points);
+   // Keep all joints in front of the camera, including under close-up clipping.
+   const maxZ=Math.max(...points.map(p=>p.z));if(maxZ>-.055)points=points.map(p=>({...p,z:p.z-maxZ-.055}));
+   const step=prev?dist(prev.points[0],points[0]):0;
+   if(prev){this.stats.steps++;this.stats.sumStep2+=step*step;this.stats.maxStepMm=Math.max(this.stats.maxStepMm,step*1000);}
+   this.stats.maxBoneErrorMm=Math.max(this.stats.maxBoneErrorMm,...lengths(points).map((x,j)=>Math.abs(x-ref[j])*1000));
+   const collisionOK=good&&age<=TRACKING.holdMs&&(!prev||dist(prev.points[0],raw[0])<.16);
+   const hand={id,label:label==='Unknown'?(prev?.label||label):label,score,depth:obs.depth,rootDepth:-points[0].z,size:obs.size,residualPx:obs.residualPx,raw,points,velocity:prev&&age<TRACKING.holdMs?step/dt:null,normal:palmNormal(points),image,t,reference:ref,calibrationSamples:stable+(good?1:0),state:obs.source,reason:obs.reason,collisionOK,ageMs:0};
+   this.tracks.set(id,hand);used.add(id);next.push(hand);
+  }
+  for(const [id,v] of this.tracks)if(!used.has(id)){
+   if(t-v.t>TRACKING.expireMs){this.tracks.delete(id);continue;}
+   if(next.length<2&&t-v.t<=TRACKING.holdMs){next.push({...v,state:'held',collisionOK:false,ageMs:t-v.t,velocity:null});d.held++;}
+  }
+  d.missing=Math.max(0,d.detected-d.fit-d.ray);
+  this.stats.frames++;for(const k of ['detected','world','fit','ray','held','invalid','missing','depthOutliers'])this.stats[k]+=d[k];
+  this.frame={timestamp:t,hands:next,diagnostics:{...d,stats:{...this.stats}}};return this.frame;
+ }
 }
