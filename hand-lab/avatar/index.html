@@ -1,13 +1,30 @@
-<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>花霞の里｜身支度</title>
+<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>花霞の里｜身支度 3D</title>
 <style>
-*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:45% 55%;color:#453734;background:#fff9ef;font:15px system-ui}aside{height:100dvh;position:sticky;top:0;background:radial-gradient(ellipse,#fff3cf,#edcabc 70%,#b58287);display:grid;grid-template-rows:1fr auto auto;text-align:center;padding:10px}canvas{width:100%;height:100%;min-height:0;touch-action:none}main{padding:0 6% 24px}label,header{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #e2dacf}header{background:#fff9ef;position:sticky;top:0;font:600 22px serif}input,select{width:55%;accent-color:#386258}input[type=color]{height:36px}button,select,a{font:14px system-ui;border:0;padding:9px;border-radius:8px;background:#e7dfd1;color:inherit;text-decoration:none}button,a{background:#355d54;color:white;margin:3px}small{padding:5px}h3{font:600 18px serif;color:#955747}@media(orientation:portrait){body{display:block}aside{position:relative;height:53dvh}}
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:45% 55%;color:#453734;background:#fff9ef;font:15px system-ui}aside{height:100dvh;position:sticky;top:0;background:radial-gradient(ellipse,#fff3cf,#edcabc 70%,#b58287);display:grid;grid-template-rows:minmax(0,1fr) auto auto;text-align:center;padding:10px}canvas{display:block;width:100%;height:100%;min-height:0;touch-action:none}main{padding:0 6% 24px}label,header{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #e2dacf}header{background:#fff9ef;position:sticky;top:0;font:600 22px serif}input,select{width:55%;accent-color:#386258}input[type=color]{height:36px}button,select,a{font:14px system-ui;border:0;padding:9px;border-radius:8px;background:#e7dfd1;color:inherit;text-decoration:none}button,a{background:#355d54;color:white;margin:3px}small{padding:5px}h3{font:600 18px serif;color:#955747}@media(orientation:portrait){body{display:block}aside{position:relative;height:53dvh}}
 </style>
-<aside><canvas></canvas><small>左右にドラッグで回転</small><div><select id=act><option>待機<option>歩行<option>走行<option>手振り<option>着席</select><button id=front>正面</button></div></aside>
-<main><header>身支度 <button id=save>保存して里へ</button></header><section></section><p id=status></p><button id=reset>初期値</button><button id=out>JSON出力</button><button id=load>読込</button><input type=file hidden accept=".json" id=file><a href="../world/">戻る</a></main>
+<aside><canvas></canvas><small id=hint>ドラッグで回転・上下に傾ける</small><div><select id=act style="width:32%"><option>待機<option>歩行<option>走行<option>手振り<option>着席</select><button id=front>正面</button><button id=zoom>顔</button></div></aside>
+<main><header>身支度 <button id=save>保存して里へ</button></header><section></section><button id=mic>口パク ON にする</button><p id=status></p><button id=glb>3Dモデル保存 (.glb)</button><button id=reset>初期値</button><button id=out>JSON出力</button><button id=load>読込</button><input type=file hidden accept=".json" id=file><a href="../world/">戻る</a></main>
+<script type=importmap>{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <script type=module>
-import {defaults,ranges,choices,readAvatar,normalize,drawAvatar} from './avatar.mjs'
-const $=s=>document.querySelector(s),c=$('canvas'),ctx=c.getContext('2d'),labels='身長 cm,体幅 %,脚 %,腕 %,髪型,髪色,肌,瞳,上着,上着の色,ボトム,生地,靴,装飾,表情,眼鏡'.split(',')
-let a=readAvatar(),angle=0
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'
+import {createAvatar} from './rig.mjs?v=1'
+
+import {softwareAvatar} from './software.mjs'
+import {voiceInput} from './voice.mjs'
+import {defaults,ranges,choices,readAvatar,normalize} from './avatar.mjs?v=3'
+const $=s=>document.querySelector(s),c=$('canvas'),labels='身長 cm,体幅 %,脚 %,腕 %,髪型,髪色,肌,瞳,上着,上着の色,ボトム,生地,靴,装飾,表情,眼鏡,目の大きさ %,目の間隔 %,リボン,縁取り'.split(',')
+let a=readAvatar(),angle=0,tilt=0,closeUp=false,rig,dirty=true
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(28,1,.01,20)
+const level=voiceInput($("#mic")),raster=softwareAvatar(T)
+let r,ctx
+try{const context=c.getContext('webgl2',{alpha:true,antialias:true});if(!context)throw Error();r=new T.WebGLRenderer({canvas:c,context,alpha:true,antialias:true})}
+catch(e){ctx=c.getContext('2d');$('#hint').textContent='簡易描画・ドラッグで回転'}
+const sun=new T.DirectionalLight(0xfff2de,1.85),rim=new T.DirectionalLight(0xffe1ef,2.2)
+sun.position.set(-3,5,4);rim.position.set(3,3,-4)
+scene.add(sun,rim,new T.HemisphereLight(0xfff7fa,0xffdfdc,1.95))
+const shadow=new T.Mesh(new T.CircleGeometry(.41,48).rotateX(-Math.PI/2),new T.MeshBasicMaterial({color:0x633848,transparent:true,opacity:.18}))
+scene.add(shadow)
+
 function render(){
  $('section').replaceChildren()
  Object.keys(defaults).forEach((k,i)=>{
@@ -17,18 +34,37 @@ function render(){
  else if(ranges[k]){el.type='range';[el.min,el.max]=ranges[k]}
  else el.type=k==='glasses'?'checkbox':'color'
  if(k==='glasses')el.checked=a[k];else el.value=a[k]
- el.oninput=()=>{a[k]=ranges[k]?+el.value:k==='glasses'?el.checked:el.value;title.textContent=labels[i]+(ranges[k]?' '+a[k]:'')}
+ el.oninput=()=>{dirty=true;a[k]=ranges[k]?+el.value:k==='glasses'?el.checked:el.value;title.textContent=labels[i]+(ranges[k]?' '+a[k]:'')}
  el.oninput();row.append(title,el);$('section').append(row)
  })
 }
 render()
-let last;c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);last=e.clientX};c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){angle+=(e.clientX-last)*.02;last=e.clientX}}
-$('#front').onclick=()=>angle=0
+let last
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]}
+c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){
+ angle+=(e.clientX-last[0])*.016;tilt=T.MathUtils.clamp(tilt+(e.clientY-last[1])*.007,-.38,.56);last=[e.clientX,e.clientY]}}
+$('#front').onclick=()=>{angle=tilt=0}
+$('#zoom').onclick=()=>{closeUp=!closeUp;$('#zoom').textContent=closeUp?'全身':'顔'}
 function draw(t){
- let w=c.clientWidth*2,h=c.clientHeight*2;if(w!==c.width||h!==c.height){c.width=w;c.height=h}
- ctx.clearRect(0,0,w,h);ctx.fillStyle='#54313330';ctx.beginPath();ctx.ellipse(w/2,h*.93,w*.22,h*.036,0,0,7);ctx.fill()
- drawAvatar(ctx,a,t/1000,$('#act').value,angle,w/2,h*.93,Math.min(w*1.24,h*.42));requestAnimationFrame(draw)
+ if(!r&&!ctx)return
+ if(dirty){rig?.dispose();rig=createAvatar(T,a);scene.add(rig.root);dirty=false}
+ let w=c.clientWidth,h=c.clientHeight,d=r?Math.min(2,devicePixelRatio):1
+ if(c.width!==Math.floor(w*d)||c.height!==Math.floor(h*d)){if(r)r.setSize(w*d,h*d,false);else{c.width=w;c.height=h}cam.aspect=w/h;cam.updateProjectionMatrix()}
+ const height=a.height/100,target=height*((closeUp?.864:.51)-($('#act').value==='着席'?.21:0)),dist=height*(closeUp?.77:2.29)*Math.max(1,.64/cam.aspect)
+ cam.position.set(0,target+Math.sin(tilt)*dist,Math.cos(tilt)*dist);cam.lookAt(0,target,0)
+ rig.root.rotation.y=angle;rig.update(t/1000,$('#act').value,level());if(r)r.render(scene,cam);else raster(ctx,rig,cam);requestAnimationFrame(draw)
 }requestAnimationFrame(draw)
+$('#glb').onclick=async e=>{
+ const btn=e.currentTarget;btn.disabled=true;$('#status').textContent='書き出し中…'
+ let copy
+ try{
+ const {GLTFExporter}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/GLTFExporter.js')
+ copy=createAvatar(T,a);let animations=copy.clips();copy.update(0)
+ const glb=await new GLTFExporter().parseAsync(copy.root,{binary:true,animations})
+ let l=document.createElement('a');l.href=URL.createObjectURL(new Blob([glb],{type:'model/gltf-binary'}));l.download='hana.glb';l.click()
+ setTimeout(()=>URL.revokeObjectURL(l.href),60000);$('#status').textContent='hana.glb を書き出しました'
+ }catch(err){$('#status').textContent='書き出し失敗 '+err.message}finally{copy?.dispose();btn.disabled=false}
+}
 $('#reset').onclick=()=>{a=normalize();render()}
 $('#save').onclick=()=>{try{localStorage.setItem('hana-avatar-v1',JSON.stringify(a));location.href='../world/?view=third'}catch{$('#status').textContent='保存不可。JSONで出力してください'}}
 $('#out').onclick=()=>{let l=document.createElement('a');l.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({version:1,avatar:a}));l.download='hana-avatar.json';l.click()}

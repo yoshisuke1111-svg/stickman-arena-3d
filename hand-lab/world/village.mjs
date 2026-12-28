@@ -1,4 +1,7 @@
-import {readAvatar,drawAvatar,dimensions} from '../avatar/avatar.mjs'
+import {softwareAvatar} from '../avatar/software.mjs'
+import {voiceInput} from '../avatar/voice.mjs'
+import {createAvatar} from '../avatar/rig.mjs?v=1'
+import {readAvatar,dimensions} from '../avatar/avatar.mjs?v=3'
 import {camps,elevation,terrain} from './land.mjs'
 const avatar=readAvatar(),body=dimensions(avatar)
 let cfg={hour:16,weather:'晴れ',season:'春',mist:12,speed:3.35,eye:160,x:0,z:12,objects:[]}
@@ -146,14 +149,14 @@ function clear(a,b){return Math.max(Math.abs(a),Math.abs(b))<500-body.radius&&(M
 function safeSpawn(){if(clear(x,z))return;for(let d=1;d<700;d++)for(let j=0;j<16;j++){let a=x+d*Math.cos(j*pi/8),b=z+d*Math.sin(j*pi/8);if(clear(a,b)){x=a;z=b;return}}}
 safeSpawn()
 const layer=$('#actor'),ctx=layer.getContext('2d')
-const spriteCanvas=document.createElement('canvas');spriteCanvas.width=spriteCanvas.height=512
-const portrait=new T.CanvasTexture(spriteCanvas),actor=new T.Sprite(new T.SpriteMaterial({map:portrait,transparent:true,alphaTest:.1,depthWrite:false}))
-actor.scale.setScalar(body.height*1.2);scene.add(actor)
-portrait.colorSpace=T.SRGBColorSpace
+const avatarRig=createAvatar(T,avatar),actor=avatarRig.root,raster=softwareAvatar(T),level=voiceInput($('#mic'))
+scene.add(actor)
+let facing=Math.PI
 const footShadow=new T.Mesh(new T.CircleGeometry(body.radius*1.4,20).rotateX(-pi/2),new T.MeshBasicMaterial({color:0x221729,transparent:true,opacity:.28}))
 scene.add(footShadow)
-let shadowX=Infinity,shadowZ=0,poseStamp=-100
+let shadowX=Infinity,shadowZ=0,gestureEnd=0
 function view(){actor.visible=footShadow.visible=third;layer.hidden=!third||r.isWebGLRenderer;$('#view').textContent=third?'一人称':'三人称';$('#dot').hidden=third}
+$('#wave').onclick=()=>{third=true;view();facing=yaw;gestureEnd=performance.now()+3500;panel.close()}
 view();$('#view').onclick=()=>{third=!third;view()}
 $('#refresh').onclick=async()=>{try{let state=await getConfig();localStorage.setItem('hana-world',JSON.stringify(state));location.reload()}catch{$('#refresh').textContent='再取得に失敗・再試行'}}
 const engine=new HandEngine(),video=$('video'),handBtn=$('#hand');
@@ -199,6 +202,10 @@ function draw(t){
  for(let i=0;i<steps;i++){
  if(dx){if(clear(x+dx,z)){x+=dx;moving=true}else blocked++}
  if(dz){if(clear(x,z+dz)){z+=dz;moving=true}else blocked++}}
+ if(moving){
+ const target=Math.atan2(dx,dz)
+ facing+=Math.atan2(Math.sin(target-facing),Math.cos(target-facing))*Math.min(1,dt*14)
+ }
  walk+=Math.hypot(u,v)*dt*8;
  }
  updateLand(x,z)
@@ -218,17 +225,16 @@ function draw(t){
  water.material.uniforms.time.value=t*.001
  if(r.isWebGLRenderer){
  if(Math.hypot(shadowX-x,shadowZ-z)>8){shadowX=x;shadowZ=z;sun.target.position.set(x,ground,z);sun.position.set(x-29,ground+34,z-28);r.shadowMap.needsUpdate=true}
+ }
  if(third){
  const y=ground+(Math.abs(x)<1.6?bridge(z):0)+.035
- actor.position.set(x,y+body.height*.6,z);footShadow.position.set(x,y,z)
- if(t-poseStamp>42){poseStamp=t;const brush=spriteCanvas.getContext('2d');brush.clearRect(0,0,512,512)
- drawAvatar(brush,avatar,t*.001,moving&&!panel.open?(cfg.speed>5?'走行':'歩行'):'待機',pi,256,511,512/(body.height*1.2));portrait.needsUpdate=true}
- }}
+ actor.position.set(x,y,z);actor.rotation.y=facing;footShadow.position.set(x,y,z)
+ avatarRig.update(t*.001,moving&&!panel.open?(cfg.speed>5?'走行':'歩行'):t<gestureEnd?'手振り':'待機',level())
+ }
  r.render(scene,cam)
- if(third&&!r.isWebGLRenderer){
- if(layer.width!==innerWidth*2||layer.height!==innerHeight*2){layer.width=innerWidth*2;layer.height=innerHeight*2;layer.style.width='100%';layer.style.height='100%'}
- const w=layer.width,h=layer.height
- ctx.clearRect(0,0,w,h);drawAvatar(ctx,avatar,t*.001,moving&&!panel.open?(cfg.speed>5?'走行':'歩行'):'待機',pi,w/2,h*.715,h*.39/body.height)
+ if(third&&actor.visible&&!r.isWebGLRenderer){
+ if(layer.width!==innerWidth||layer.height!==innerHeight){layer.width=innerWidth;layer.height=innerHeight;layer.style.width='100%';layer.style.height='100%'}
+ raster(ctx,avatarRig,cam)
  }
  frames++;if(t-stamp>=1000){
  if(!low&&r.isWebGLRenderer&&stamp&&document.visibilityState==='visible'){
@@ -243,7 +249,7 @@ requestAnimationFrame(draw);
 // CPU fallback for browsers without WebGL. Cache static world-space triangles.
 function renderer(){
  const canvas=document.createElement('canvas');
- if(canvas.getContext('webgl2',{antialias:true})||canvas.getContext('webgl',{antialias:true}))return new T.WebGLRenderer({canvas,antialias:true});
+ if(canvas.getContext('webgl2',{antialias:true}))return new T.WebGLRenderer({canvas,antialias:true});
  const ctx=canvas.getContext('2d'),groups=[],m=new T.Matrix4(),v=new T.Vector3(),col=new T.Color();
  let last=-100,ready=false;
  function cache(scene){

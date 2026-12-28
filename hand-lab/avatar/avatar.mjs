@@ -1,10 +1,10 @@
-export const defaults={height:170,build:100,legs:100,arms:100,hair:'ボブ',hairColor:'#392934',skin:'#f5c6a5',eyes:'#417379',top:'羽織',coat:'#396b6c',bottom:'袴',cloth:'#343451',shoes:'#442f35',accessory:'花飾り',face:'笑顔',glasses:false};
+export const defaults={height:170,build:100,legs:100,arms:100,hair:'ボブ',hairColor:'#392934',skin:'#f5c6a5',eyes:'#417379',top:'羽織',coat:'#396b6c',bottom:'袴',cloth:'#343451',shoes:'#442f35',accessory:'花飾り',face:'笑顔',glasses:false,eyeSize:100,eyeSpace:100,accent:"#bb4354",trim:"#e7b363"};
 export const choices={hair:['ボブ','ショート','ロング','ポニーテール'],top:['羽織','シャツ','パーカー'],bottom:['袴','長ズボン','スカート'],accessory:['花飾り','なし','ベレー帽'],face:['笑顔','普通','驚き']};
-export const ranges={height:[130,205],build:[75,135],legs:[85,115],arms:[85,115]};
+export const ranges={height:[130,205],build:[75,135],legs:[85,115],arms:[85,115],eyeSize:[80,115],eyeSpace:[90,110]};
 export function normalize(input){
  const out={...defaults};
  for(const [k,d] of Object.entries(out)){let v=input?.[k];if(ranges[k]){if(Number.isFinite(v))out[k]=Math.max(ranges[k][0],Math.min(ranges[k][1],v))}
- else if(choices[k]?choices[k].includes(v):typeof d==='boolean'?typeof v==='boolean':/^#[a-f0-9]{6}$/i.test(v))out[k]=v}
+ else if(choices[k]?choices[k].includes(v):typeof d==='boolean'?typeof v==='boolean':typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v))out[k]=v}
  return out
 }
 export const readAvatar=()=>{try{return normalize(JSON.parse(localStorage.getItem('hana-avatar-v1')))}catch{return normalize()}};
