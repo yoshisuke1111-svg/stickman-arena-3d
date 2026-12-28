@@ -1,5 +1,6 @@
+import {parts,coiffure,garment,printDress} from './wardrobe.mjs'
 // Model bytes stay in this origin. Only load single-file VRMs with embedded resources.
-export const preset={jaw:50,eyeWidth:55,bangs:45,tailLength:68,volume:53,hem:61,height:164,hair:'#643f76',iris:'#36b9d0',outfit:'#895170',boots:'#51395f',tint:78,eyes:15,brows:12,lip:30,smile:7,gaze:45,locks:70,fabric:56,damping:55}
+export const preset={person:0,style:0,dress:0,build:50,tilt:50,jaw:50,eyeWidth:55,bangs:45,tailLength:68,volume:53,hem:61,height:164,hair:'#643f76',iris:'#36b9d0',outfit:'#895170',boots:'#51395f',tint:78,eyes:15,brows:12,lip:30,smile:7,gaze:45,locks:70,fabric:56,damping:55}
 export function settings(data){
  let o={...preset}
  for(const [k,v] of Object.entries(o)){
@@ -7,6 +8,7 @@ export function settings(data){
   if(typeof v==='string'){if(typeof x==='string'&&/^#[a-f0-9]{6}$/i.test(x))o[k]=x}
   else if(Number.isFinite(x))o[k]=Math.max(k==='height'?130:0,Math.min(k==='height'?205:100,x))
  }
+ for(const k of ["person","style","dress"])o[k]=Math.min(20,Math.round(o[k]))
  return o
 }
 export function saved(){
@@ -73,7 +75,7 @@ export async function loadVRM(T,src,config,file){
   m.map=tex;if(m.shadeMultiplyTexture===orig||m.shadeMultiplyTexture?.image===orig.image)m.shadeMultiplyTexture=tex
  }
  // Authored against HairSample_Female's bind pose in metres, never an arbitrary upload.
- const surfaces=new Map()
+ const surfaces=new Map(),labels=custom?[]:[null,parts(json,bytes,len+28,1),parts(json,bytes,len+28,2)]
  if(!custom)model.traverse(o=>{
   const id=gltf.parser.associations.get(o)?.meshes,attr=o.geometry?.attributes.position
   if(!attr||id==null||surfaces.has(attr))return
@@ -82,26 +84,23 @@ export async function loadVRM(T,src,config,file){
  })
  let shapeKey=''
  function shape(){
-  const key=[a.jaw,a.eyeWidth,a.bangs,a.tailLength,a.volume,a.hem].join('/')
+  const key=[a.style,a.dress,a.build,a.tilt,a.jaw,a.eyeWidth,a.bangs,a.tailLength,a.volume,a.hem].join('/')
   if(key===shapeKey)return
   shapeKey=key
-  const f=T.MathUtils.smoothstep
+  const f=(lo,hi,x)=>T.MathUtils.smoothstep(x,lo,hi)
   for(const [attr,{id,base}] of surfaces){
    for(let i=0;i<attr.count;i++){
     const x=base[3*i],y=base[3*i+1],z=base[3*i+2],w=Math.abs(x)
     let X=x,Y=y,Z=z
     if(id===2){
-     const tail=f(w,.089,.137)*(1-f(y,1.50,1.59))
-     Y-=tail*(a.tailLength-50)*.0025*(1-f(y,1.31,1.53))
-     X+=tail*Math.sign(x)*(a.volume-50)*.00086
-     Y-=(a.bangs-50)*.00048*(1-f(z,-.075,-.022))*(1-f(y,1.46,1.59))
+     ;[X,Y,Z]=coiffure(a,f,labels[2][i],x,y,z)
     }else if(id===0){
      X*=1+(a.jaw-50)*.0021*(1-f(y,1.423,1.469))
      const eye=Math.exp(-(((y-1.479)/.032)**2+((w-.043)/.037)**2))
      X+=(x-Math.sign(x)*.042)*eye*(a.eyeWidth-50)*.006
-    }else if(id===1&&y>.6&&y<.95&&Math.hypot(x,z)>.133){
-     const hem=(1-f(y,.63,.945))*f(Math.hypot(x,z),.133,.205)
-     Y-=(a.hem-50)*.002*hem
+     Y+=(a.tilt-50)*.0036*(w-.04)*eye
+    }else if(id===1){
+     ;[X,Y,Z]=garment(a,f,labels[1][i],x,y,z)
     }
     attr.setXYZ(i,X,Y,Z)
    }
@@ -123,9 +122,9 @@ export async function loadVRM(T,src,config,file){
  const size=Math.max(.3,head-floor+.145)
  let a,last=null,turn=0,prevYaw=0,phase=0,pace=0,lift=0,waving=0,prev=new T.Vector3(),restart=true
  function apply(val){
-  a=settings(val);shape();const k=a.height/100/size;model.scale.setScalar(k);model.position.y=-floor*k
+  a=settings(val);shape();const k=a.height/100/size;model.scale.set(k*(1+(a.build-50)*.003),k,k);model.position.y=-floor*k
   for(const p of palette.values()){
-   const {ctx,input,output,group,tex}=p,key=a[group]+a.tint
+   const {ctx,input,output,group,tex}=p,key=a[group]+a.tint+"/"+a.dress
    if(p.key===key)continue
    p.key=key
    const color=[1,3,5].map(i=>parseInt(a[group].slice(i,i+2),16)),t=a.tint/100
@@ -137,7 +136,7 @@ export async function loadVRM(T,src,config,file){
      output.data[i+n]=input[i+n]*(1-t)+v*t
     }
    }
-   ctx.putImageData(output,0,0);tex.needsUpdate=true
+   ctx.putImageData(output,0,0);if(!custom&&group==="outfit")printDress(ctx,a);tex.needsUpdate=true
   }
   for(const {j,part,stiff,drag} of joints)if(part){
    j.settings.stiffness=Math.max(.1,stiff)*(2.8-2.32*a[part]/100)

@@ -1,5 +1,5 @@
 export async function check(){
-let T=await import('three'),v=await import('./vmodel.mjs?v=1')
+let T=await import('three'),v=await import('./vmodel.mjs?v=2')
 let rig=await v.loadVRM(T,'sample',v.preset);
 let q=rig.joints.filter(o=>o.part)
 let scores=[]

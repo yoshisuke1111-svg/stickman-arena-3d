@@ -1,10 +1,7 @@
-import {loadVRM,saved,settings} from '../avatar/vmodel.mjs?v=1'
-import {softwareAvatar} from '../avatar/software.mjs'
+import {loadVRM,saved,settings} from '../avatar/vmodel.mjs?v=2'
 import {voiceInput} from '../avatar/voice.mjs'
-import {createAvatar} from '../avatar/rig.mjs?v=3'
-import {readAvatar,dimensions} from '../avatar/avatar.mjs?v=4'
 import {camps,elevation,terrain} from './land.mjs'
-const profile=saved(),personal=settings(profile.config),avatar=readAvatar(),body=dimensions(profile.source&&profile.source!=='classic'?{...avatar,height:personal.height,build:100}:avatar)
+const profile=saved(),personal=settings(profile.config),body={height:personal.height/100,radius:.14*personal.height/100*(1+(personal.build-50)*.003)}
 let cfg={hour:16,weather:'晴れ',season:'春',mist:12,speed:3.35,eye:160,x:0,z:12,objects:[]}
 try{cfg=JSON.parse(localStorage.getItem('hana-world'))||cfg}catch{}
 const getConfig=()=>fetch('https://hanagasumi-control.onrender.com/world',{cache:'no-store'}).then(r=>r.json()).then(d=>d.state)
@@ -149,29 +146,29 @@ for(let btn of document.querySelectorAll('[data-p]'))btn.onclick=()=>{[x,z,yaw]=
 function clear(a,b){return Math.max(Math.abs(a),Math.abs(b))<500-body.radius&&(Math.abs(b)>4.92||Math.abs(a-180*Math.round(a/180))<1.45-body.radius)&&!obstacles.some(([cx,cz,w,d])=>Math.abs(a-cx)<w&&Math.abs(b-cz)<d)}
 function safeSpawn(){if(clear(x,z))return;for(let d=1;d<700;d++)for(let j=0;j<16;j++){let a=x+d*Math.cos(j*pi/8),b=z+d*Math.sin(j*pi/8);if(clear(a,b)){x=a;z=b;return}}}
 safeSpawn()
-const layer=$('#actor'),ctx=layer.getContext('2d')
-let avatarRig=createAvatar(T,avatar),actor=avatarRig.root
-const raster=softwareAvatar(T),level=voiceInput($('#mic'))
+let avatarRig,actor=new T.Group()
+const level=voiceInput($('#mic'))
 scene.add(actor)
-if(profile.source&&profile.source!=='classic'&&r.isWebGLRenderer){
- loadVRM(T,profile.source,personal).then(next=>{
+if(r.isWebGLRenderer){
+ loadVRM(T,profile.source==="file"?"file":"sample",personal).then(next=>{
   next.root.visible=actor.visible;next.root.position.copy(actor.position);next.root.rotation.copy(actor.rotation)
-  avatarRig.dispose();avatarRig=next;actor=next.root;scene.add(actor)
- }).catch(()=>{$('#help').textContent='VRMを読み込めないため従来モデルを表示しています'})
+  scene.remove(actor);avatarRig=next;actor=next.root;scene.add(actor)
+ }).catch(()=>{$('#help').textContent='VRMを読み込めません。身支度から選び直してください'})
 }
 let facing=Math.PI
 const footShadow=new T.Mesh(new T.CircleGeometry(body.radius*1.4,20).rotateX(-pi/2),new T.MeshBasicMaterial({color:0x221729,transparent:true,opacity:.28}))
 scene.add(footShadow)
 let shadowX=Infinity,shadowZ=0,gestureEnd=0
-function view(){actor.visible=footShadow.visible=third;layer.hidden=!third||r.isWebGLRenderer;$('#view').textContent=third?'一人称':'三人称';$('#dot').hidden=third}
+function view(){actor.visible=footShadow.visible=third;$('#view').textContent=third?'一人称':'三人称';$('#dot').hidden=third}
 $('#wave').onclick=()=>{third=true;view();facing=yaw;gestureEnd=performance.now()+3500;panel.close()}
+if(!r.isWebGLRenderer){third=false;$('#view').hidden=$('#wave').hidden=true;$('#help').textContent='アバターには WebGL 2 が必要です'}
 view();$('#view').onclick=()=>{third=!third;view()}
 $('#refresh').onclick=async()=>{try{let state=await getConfig();localStorage.setItem('hana-world',JSON.stringify(state));location.reload()}catch{$('#refresh').textContent='再取得に失敗・再試行'}}
 const engine=new HandEngine(),video=$('video'),handBtn=$('#hand');
 let stream,model,token=0,last=-1,lastTime=0;
 const rigs=[0,1].map(i=>{
  const g=new T.Group();cam.add(g);g.visible=false;
- const mat=new T.MeshBasicMaterial({color:avatar.skin});
+ const mat=new T.MeshBasicMaterial({color:'#ffdbbf'});
  const bones=BONES.map(()=>{const m=new T.Mesh(geo.cyl,mat);g.add(m);return m});
  const joints=Array.from({length:21},()=>{let m=new T.Mesh(geo.rock,mat);g.add(m);return m});return {g,bones,joints}
 });
@@ -221,8 +218,8 @@ function draw(t){
  cam.position.set(x,ground+(third?body.height*.54:cfg.eye/100)+(Math.abs(x)<1.6?bridge(z):0)+.014*Math.sin(walk),z);cam.rotation.set(pitch,yaw,0,'YXZ');if(third){cam.rotation.x=Math.max(-.8,Math.min(.18,pitch-.12));const origin=cam.position.clone()
  for(let i=0;i<20;i++){cam.translateZ(body.height*.096);let p=cam.position
  if((Math.abs(p.z)>5&&!clear(p.x,p.z))||p.y<.22+(r.isWebGLRenderer?elevation(p.x,p.z):0)){cam.translateZ(-body.height*.096);break}}
- if(cam.position.distanceTo(origin)<body.height*1.05){cam.position.copy(origin);cam.position.y=ground+cfg.eye/100;actor.visible=false;layer.hidden=true}
- else {actor.visible=true;layer.hidden=!!r.isWebGLRenderer}}
+ if(cam.position.distanceTo(origin)<body.height*1.05){cam.position.copy(origin);cam.position.y=ground+cfg.eye/100;actor.visible=false}
+ else {actor.visible=true}}
  sky.position.copy(cam.position);
  const nearest=camps.findIndex(([a,b])=>Math.hypot(x-a,z-b)<21)
  const area=nearest>=0?['西の山里','東の山里','北の高原','南の高原'][nearest]:Math.hypot(x,z)>48?'山あい　'+Math.round(x)+' / '+Math.round(z)+' m':Math.abs(z)<5?'桜橋':z>0?'川辺の小径':x< -11?'竹林の小径':z< -18&&x>4?'五重塔の庭':'里の広場';
@@ -237,13 +234,9 @@ function draw(t){
  if(third){
  const y=ground+(Math.abs(x)<1.6?bridge(z):0)+.035
  actor.position.set(x,y,z);actor.rotation.y=facing;footShadow.position.set(x,y,z)
- avatarRig.update(t*.001,moving&&!panel.open?(cfg.speed>5?'走行':'歩行'):t<gestureEnd?'手振り':'待機',level())
+ avatarRig?.update(t*.001,moving&&!panel.open?(cfg.speed>5?'走行':'歩行'):t<gestureEnd?'手振り':'待機',level())
  }
  r.render(scene,cam)
- if(third&&actor.visible&&!r.isWebGLRenderer){
- if(layer.width!==innerWidth||layer.height!==innerHeight){layer.width=innerWidth;layer.height=innerHeight;layer.style.width='100%';layer.style.height='100%'}
- raster(ctx,avatarRig,cam)
- }
  frames++;if(t-stamp>=1000){
  if(!low&&r.isWebGLRenderer&&stamp&&document.visibilityState==='visible'){
  slow=frames*1000/(t-stamp)<23?slow+1:0
@@ -297,6 +290,6 @@ function renderer(){
  }
  queue.sort((a,b)=>b.z-a.z);
  for(const {xy,color,z} of queue){ctx.fillStyle=ctx.strokeStyle=color;ctx.beginPath();for(const p of xy)ctx.lineTo(...p);ctx.closePath();ctx.fill();ctx.lineWidth=.6;ctx.stroke()}
- for(const rig of rigs){if(!rig.g.visible)continue;ctx.lineWidth=7;ctx.lineCap='round';ctx.strokeStyle=avatar.skin;for(const [a,b] of BONES){ctx.beginPath();for(const j of [a,b]){let p=rig.joints[j].position;ctx.lineTo(w/2-f*p.x/p.z,h/2+f*p.y/p.z)}ctx.stroke()}}
+ for(const rig of rigs){if(!rig.g.visible)continue;ctx.lineWidth=7;ctx.lineCap='round';ctx.strokeStyle='#ffdbbf';for(const [a,b] of BONES){ctx.beginPath();for(const j of [a,b]){let p=rig.joints[j].position;ctx.lineTo(w/2-f*p.x/p.z,h/2+f*p.y/p.z)}ctx.stroke()}}
  }};
 }

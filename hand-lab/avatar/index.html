@@ -3,39 +3,22 @@
 *{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:45% 55%;color:#453734;background:#fff9ef;font:15px system-ui}aside{height:100dvh;position:sticky;top:0;background:radial-gradient(ellipse,#fff3cf,#edcabc 70%,#b58287);display:grid;grid-template-rows:minmax(0,1fr) auto auto;text-align:center;padding:10px}canvas{display:block;width:100%;height:100%;min-height:0;touch-action:none}main{padding:0 6% 24px}label,header{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #e2dacf}header{background:#fff9ef;position:sticky;top:0;font:600 22px serif}input,select{width:55%;accent-color:#386258}input[type=color]{height:36px}button,select,a{font:14px system-ui;border:0;padding:9px;border-radius:8px;background:#e7dfd1;color:inherit;text-decoration:none}button,a{background:#355d54;color:white;margin:3px}small{padding:5px}h3{font:600 18px serif;color:#955747}@media(orientation:portrait){body{display:block}aside{position:relative;height:53dvh}}
 body{background:#faf7f4;color:#372943;grid-template-columns:48% 52%}aside{background:radial-gradient(ellipse at 45% 36%,#fff8ef 5%,#f1d9dc 48%,#c4b4d2 95%);padding:0 6px 9px}main{padding:0 max(3%,env(safe-area-inset-right)) 36px 4%;min-width:0}header,nav{background:#faf7f4;z-index:2;gap:4px}header{height:58px;border:0}header strong{font-size:20px;white-space:nowrap}header select{width:31%}header button,header select{margin:0;padding:9px 7px}nav{display:flex;position:sticky;top:57px;border-bottom:1px solid #d7cddb;padding:0 0 9px;gap:0}button,a{background:#463555;color:#fff}nav button{background:transparent;padding:9px 0;flex:1;margin:0;color:#665774}nav button[aria-pressed=true]{background:#eaddf0;color:#59326e;font-weight:bold}label{font-size:14px;min-height:49px;border-color:#e8dfe7}input,select{background:#eee8ec;accent-color:#875386;width:48%}input[type=checkbox]{width:22px;height:22px}input[type=color]{border-radius:15px;padding:2px;overflow:hidden}aside small{font-size:12px;color:#554363}aside button,aside select{margin:2px;padding:8px}#save{background:#774669}#status{font-size:13px}#mic{margin-top:14px}#act{min-width:76px}
 @media(max-width:670px) and (orientation:landscape){header strong{display:none}header select{width:44%}nav button{font-size:12px}label{font-size:12px}aside small{display:none}aside{grid-template-rows:minmax(0,1fr) auto}}@media(orientation:portrait){aside{position:sticky;top:0;height:47dvh;z-index:3}header{top:47dvh}nav{top:calc(47dvh + 57px)}}
-[hidden]{display:none!important}#source{width:39%;padding:8px 3px}#notice{color:#74556e;font-size:12px;line-height:1.45;padding:5px 0}#preset{width:29%}#save{font-size:13px;padding:9px 5px;white-space:nowrap}button:disabled{opacity:.5}@media(max-width:765px){#source,#preset{font-size:12px}#save{font-size:11px}}</style>
+[hidden]{display:none!important}#source{width:39%;padding:8px 3px}#notice{color:#74556e;font-size:12px;line-height:1.45;padding:5px 0}#preset{width:29%}#save{font-size:13px;padding:9px 5px;white-space:nowrap}button:disabled{opacity:.5}@media(max-width:765px){#source,#preset{font-size:12px}#save{font-size:11px}}#title{font-size:17px}#source{width:41%}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px 0 12px}.cards button{margin:0;border:2px solid transparent;background:#f0e7ec;color:#483649;font-size:12px;padding:0 0 5px;overflow:hidden}.cards span{display:block;aspect-ratio:4/5;background-size:700% 300%;margin-bottom:5px}.cards [aria-pressed=true]{border-color:#984d70;background:#793b60;color:white}.picked{display:flex;justify-content:space-between;align-items:center;font-weight:bold;font-size:14px}.picked button{padding:6px 11px;background:#eaddf0;color:#52334c}#notice{font-size:11px}#source{max-width:148px}@media(min-width:1000px){.cards{grid-template-columns:repeat(5,1fr)}}@media(max-width:700px){#title{display:none}.cards button{font-size:11px}.picked{font-size:12px}}@media(orientation:portrait){main{min-height:55dvh}}</style>
 <aside><canvas></canvas><small id=hint>ドラッグで回転・上下に傾ける</small><div><select id=act style="width:32%"><option>待機<option>歩行<option>走行<option>手振り<option>着席</select><button id=front>正面</button><button id=zoom>全身</button></div></aside>
-<main><header><select id=source aria-label="モデル"><option value=sample>花霞 VRM</option><option value=file>自分の VRM</option><option value=classic>従来モデル</option></select><select id=preset aria-label="コーデを選ぶ"><option value="">コーデ例</option></select><button id=save>保存して里へ</button></header><nav></nav><div id=notice role=status></div><section></section><input type=file accept=".vrm" id=modelFile hidden><button id=replace>VRMを選ぶ</button><button id=mic>口パク ON にする</button><p id=status></p><button id=glb>3Dモデル保存 (.glb)</button><button id=reset>このタブを戻す</button><button id=out>JSON出力</button><button id=load>読込</button><input type=file hidden accept=".json" id=file><a href="../world/">戻る</a></main>
+<main><header><select id=source aria-label="モデル"><option value=sample>花霞 VRM</option><option value=file>自分の VRM</option></select><b id=title>身支度</b><button id=save>保存して里へ</button></header><nav></nav><div id=notice role=status></div><section></section><input type=file accept=".vrm" id=modelFile hidden><button id=replace>VRMを選ぶ</button><button id=mic>口パク ON にする</button><p id=status></p><button id=glb>VRM出力</button><button id=reset>このタブを戻す</button><button id=out>JSON出力</button><button id=load>読込</button><input type=file hidden accept=".json" id=file><a href="../world/">戻る</a></main>
 <script type=importmap>{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <script type=module>
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'
-import {saved,settings,preset,storage,loadVRM} from './vmodel.mjs?v=1'
-import {createAvatar} from './rig.mjs?v=3'
-
-import {softwareAvatar} from './software.mjs'
+import {saved,settings,preset,storage,loadVRM} from './vmodel.mjs?v=2'
+import {people,hair,clothes} from './wardrobe.mjs'
 import {voiceInput} from './voice.mjs'
-import {defaults,ranges,choices,readAvatar,normalize} from './avatar.mjs?v=4'
 const $=s=>document.querySelector(s),c=$('canvas')
-const groups={
- '顔':{skin:'肌',jaw:'あごの幅',chin:'あごの長さ',blush:'頬の赤み',face:'表情',lip:'唇の色',mouthSize:'口幅',browY:'眉の高さ',browTilt:'眉の傾き'},
- '瞳':{eyes:'虹彩の上色',lightEye:'虹彩の下色',eyeSize:'目の大きさ',eyeSpace:'目の間隔',eyeY:'目の高さ',eyeTilt:'目尻の角度',eyeOpen:'まぶたの開き',iris:'虹彩の大きさ',pupil:'瞳孔の大きさ',lash:'まつ毛の太さ'},
- '髪':{hair:'後ろ髪',fringe:'前髪',part:'分け目',bangLength:'前髪の長さ',sideLength:'横髪の長さ',hairLength:'後ろ髪の長さ',volume:'広がり',curl:'毛先のうねり',hairColor:'根元',tip:'毛先',fade:'グラデーション',shine:'ツヤ'},
- '服':{top:'トップス',coat:'上着',collar:'襟とレース',sleeves:'袖口の広さ',bottom:'ボトム',cloth:'生地',hemLength:'丈',hemWidth:'裾の広さ',pleats:'ひだの深さ',lace:'レース',pattern:'裾の刺繍',socks:'靴下',shoes:'靴'},
- '装飾':{accessory:'髪飾り',glasses:'眼鏡',earring:'イヤリング',ribbon:'胸元',accent:'リボンの色',trim:'金具と縁取り'},
- '体格':{height:'身長 cm',build:'体幅',legs:'脚の長さ',arms:'腕の長さ'}
-}
-const sets={
- '宵月':{},
- '花霞':{top:'羽織',hair:'ポニーテール',fringe:'センター分け',bottom:'袴',coat:'#8d3552',cloth:'#412942',hairColor:'#2d243b',tip:'#c85480',pattern:'花びら',ribbon:'なし',eyes:'#783453',lightEye:'#ffb25c',accessory:'花飾り',eyeTilt:9,eyeOpen:87,face:'きりっと',bangLength:-5},
- '薄氷':{hair:'ツインテール',fringe:'ぱっつん',hairColor:'#b9b9e2',tip:'#326291',eyes:'#2655b6',lightEye:'#81fff6',coat:'#384971',cloth:'#7686b8',accent:'#3458aa',accessory:'大リボン',jaw:94,eyeTilt:-6,hemWidth:119,trim:'#d4f2ff'},
- '若葉':{top:'パーカー',bottom:'長ズボン',hair:'ショート',fringe:'シースルー',hairColor:'#603728',tip:'#e0936d',eyes:'#266b60',lightEye:'#b6fbac',coat:'#39746d',cloth:'#232e40',trim:'#eeaa67',glasses:true,ribbon:'なし',accessory:'ベレー帽',earring:false,lace:false,eyeOpen:87}
-}
-let tab='顔',a=readAvatar(),angle=0,tilt=0,closeUp=true,rig,dirty=true
+let angle=0,tilt=0,closeUp=true,rig
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(28,1,.01,20)
-const level=voiceInput($("#mic")),raster=softwareAvatar(T)
-let r,ctx
+const level=voiceInput($("#mic"))
+let r
 try{const context=c.getContext('webgl2',{alpha:true,antialias:true});if(!context)throw Error();r=new T.WebGLRenderer({canvas:c,context,alpha:true,antialias:true})}
-catch(e){ctx=c.getContext('2d');$('#hint').textContent='簡易描画・ドラッグで回転'}
+catch(e){$('#hint').textContent='VRMの表示には WebGL 2 が必要です'}
 const sun=new T.DirectionalLight(0xfff2de,1.85),rim=new T.DirectionalLight(0xffe1ef,2.2)
 sun.position.set(-3,5,4);rim.position.set(3,3,-4)
 const fill=new T.HemisphereLight(0xfff7fa,0xffdfdc,1.95);scene.add(sun,rim,fill)
@@ -43,34 +26,6 @@ const shadow=new T.Mesh(new T.CircleGeometry(.41,48).rotateX(-Math.PI/2),new T.M
 scene.add(shadow)
 
 function focusView(face){closeUp=face;$('#zoom').textContent=face?'全身':'顔'}
-for(const k of Object.keys(groups)){
- const b=document.createElement('button');b.textContent=k
- b.onclick=()=>{tab=k;focusView(['顔','瞳','髪'].includes(k));tilt=0;render();window.scrollTo(0,0)}
- $('nav').append(b)
-}
-for(const name of Object.keys(sets))$('#preset').add(new Option(name,name))
-$('#preset').onchange=e=>{
- if(!e.target.value)return
- const {height,build,arms,legs}=a
- a=normalize({...sets[e.target.value],height,build,arms,legs});render();angle=tilt=0;e.target.value=''
-}
-function render(){
- dirty=true
- $('section').replaceChildren()
- for(const b of $('nav').children)b.setAttribute('aria-pressed',b.textContent===tab)
- for(const [k,label] of Object.entries(groups[tab])){
- const row=document.createElement('label'),title=document.createElement('span'),el=document.createElement(choices[k]?'select':'input'),bool=typeof defaults[k]==='boolean'
- el.name=k;el.setAttribute('aria-label',label)
- if(choices[k])choices[k].forEach(v=>el.add(new Option(v,v)))
- else if(ranges[k]){el.type='range';[el.min,el.max]=ranges[k]}
- else el.type=bool?'checkbox':'color'
- if(bool)el.checked=a[k];else el.value=a[k]
- const sync=()=>title.textContent=label+(ranges[k]?'　'+a[k]:'')
- el.oninput=()=>{dirty=true;a[k]=ranges[k]?+el.value:bool?el.checked:el.value;sync()}
- sync();row.append(title,el);$('section').append(row)
- }
-}
-render()
 let last
 c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]}
 c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){
@@ -79,55 +34,74 @@ $('#front').onclick=()=>{angle=tilt=0}
 $('#zoom').onclick=()=>focusView(!closeUp)
 let lastDraw=-100
 function draw(t){
- if(!dirty&&t-lastDraw<(r?30:65)){requestAnimationFrame(draw);return}
+ if(!rig||t-lastDraw<30){requestAnimationFrame(draw);return}
  lastDraw=t
- if(!r&&!ctx)return
+
  if(vrDirty&&rig?.apply){rig.apply(vrConfig);vrDirty=false}
- if(pending&&!rig){requestAnimationFrame(draw);return}
- if(dirty){rig?.dispose();rig=createAvatar(T,a);scene.add(rig.root);dirty=false}
- let w=c.clientWidth,h=c.clientHeight,d=r?Math.min(2,devicePixelRatio):1
- if(c.width!==Math.floor(w*d)||c.height!==Math.floor(h*d)){if(r)r.setSize(w*d,h*d,false);else{c.width=w;c.height=h}cam.aspect=w/h;cam.updateProjectionMatrix()}
+ let w=c.clientWidth,h=c.clientHeight,d=Math.min(2,devicePixelRatio)
+ if(c.width!==Math.floor(w*d)||c.height!==Math.floor(h*d)){r.setSize(w*d,h*d,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
  let act=$('#act').value
  if(demoStart!==null){let q=(t-demoStart)/1000;angle=2.85*T.MathUtils.smoothstep(q,1,1.86)-2.85*T.MathUtils.smoothstep(q,3.3,4.5);act=q<1.8?'走行':'待機';if(q>5)demoStart=null}
- const isV=!!rig.vrm,height=(isV?vrConfig.height:a.height)/100,target=height*((closeUp?(rig.focus||.876):isV?.54:.51)-(act==='着席'?(isV?.25:.21):0)),dist=height*(closeUp?(isV?.64:.68):(isV?2.48:2.29))*Math.max(1,.69/cam.aspect)
+ const height=vrConfig.height/100,target=height*((closeUp?(rig.focus||.876):.54)-(act==='着席'?.25:0)),dist=height*(closeUp?(vrTab==='髪'?.96:.72):2.48)*Math.max(1,.69/cam.aspect)
  cam.position.set(0,target+Math.sin(tilt)*dist,Math.cos(tilt)*dist);cam.lookAt(0,target,0)
- rig.root.rotation.y=angle;rig.update(t/1000,act,level());if(r)r.render(scene,cam);else raster(ctx,rig,cam);requestAnimationFrame(draw)
+ rig.root.rotation.y=angle;rig.update(t/1000,act,level());r.render(scene,cam);requestAnimationFrame(draw)
 }requestAnimationFrame(draw)
 $('#glb').onclick=async e=>{
  const btn=e.currentTarget;btn.disabled=true;$('#status').textContent='書き出し中…'
- let copy
  try{
- if(mode==='sample'){
   rig.apply(vrConfig)
   const blob=await rig.download(),l=document.createElement('a')
   l.href=URL.createObjectURL(blob);l.download='hanagasumi.vrm';l.click()
   setTimeout(()=>URL.revokeObjectURL(l.href),60000)
   $('#status').textContent='VRMを書き出しました。表情や身長はJSONに保存できます。';return
- }
- const {GLTFExporter}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/GLTFExporter.js')
- copy=createAvatar(T,a);let animations=copy.clips();copy.update(0)
- const glb=await new GLTFExporter().parseAsync(copy.root,{binary:true,animations})
- let l=document.createElement('a');l.href=URL.createObjectURL(new Blob([glb],{type:'model/gltf-binary'}));l.download='hana.glb';l.click()
- setTimeout(()=>URL.revokeObjectURL(l.href),60000);$('#status').textContent='hana.glb を書き出しました'
- }catch(err){$('#status').textContent='書き出し失敗 '+err.message}finally{copy?.dispose();btn.disabled=false}
+
+ }catch(err){$('#status').textContent='書き出し失敗 '+err.message}finally{btn.disabled=false}
 }
 const fields={
- '顔':{jaw:'輪郭の幅',eyeWidth:'目幅',smile:'微笑み',eyes:'目を見開く',brows:'眉の表情',lip:'口角',gaze:'視線の動き',iris:'瞳の色'},
- '髪と服':{bangs:'前髪の長さ',tailLength:'ツインテールの長さ',volume:'ツインテールの広がり',hem:'裾の長さ',hair:'髪の色',outfit:'服の色',boots:'靴の色',tint:'色の強さ',height:'身長 cm'},
+ 'キャラ':{},
+ '顔':{jaw:'輪郭の幅',eyeWidth:'目幅',tilt:'目尻の傾き',smile:'微笑み',eyes:'目を見開く',brows:'眉の表情',lip:'口角',gaze:'視線の動き',iris:'瞳の色'},
+ '髪':{hair:'髪の色',bangs:'前髪の長さ',tailLength:'結び髪の長さ',volume:'結び髪の広がり',tint:'全体の染色濃度'},
+ '服':{outfit:'服の色',hem:'裾の長さ',boots:'靴の色',tint:'全体の染色濃度'},
+ '体格':{height:'身長 cm',build:'体の幅'},
  '揺れ':{locks:'髪の揺れ',fabric:'袖・裾の揺れ',damping:'収まりの速さ'}
 }
+const categories={'キャラ':['person',people.map(p=>p.name)],'髪':['style',hair.map(p=>p[0])],'服':['dress',clothes.map(p=>p[0])]}
+function grid(){
+ const [key,names]=categories[vrTab],cards=document.createElement('div')
+ cards.className='cards'
+ const selected=vrConfig[key]
+ const heading=document.createElement('div')
+ heading.className='picked';heading.textContent=names[selected]+'　'+(selected+1)+' / '+names.length
+ const skip=step=>{const b=document.createElement('button');b.textContent=step===1?'次 ›':'‹ 前';b.onclick=()=>pick((selected+step+names.length)%names.length);return b}
+ heading.prepend(skip(-1));heading.append(skip(1))
+ function pick(i){
+  if(key==='person')vrConfig=settings({...preset,...people[i].config})
+  else {vrConfig[key]=i;if(key==='dress'){vrConfig.outfit=people[i].config.outfit;vrConfig.tint=93}}
+  vrDirty=true;vrControls()
+ }
+ names.forEach((name,i)=>{
+  const b=document.createElement('button'),thumb=document.createElement('span')
+  b.type='button';b.setAttribute('aria-pressed',selected===i);b.dataset.index=i
+  thumb.style.backgroundImage='url(./'+key+'.webp)'
+  thumb.style.backgroundPosition=(i%7*100/6)+'% '+Math.floor(i/7)*50+'%'
+  b.append(thumb,name);b.onclick=()=>pick(i);cards.append(b)
+ })
+ $('section').append(heading,cards)
+}
 const historyVR=saved()
-let vrConfig=settings(historyVR.config),vrTab='顔',mode='classic',revision=0,pending=false,currentFile,vrDirty=false
+let vrConfig=settings(historyVR.config),vrTab='顔',mode='sample',revision=0,pending=false,currentFile,vrDirty=false
 const selectModel=$('#source'),notice=$('#notice')
 function vrControls(){
  $('nav').replaceChildren();$('section').replaceChildren()
  for(const name in fields){
+  if(mode==='file'&&name==='キャラ')continue
   const b=document.createElement('button');b.textContent=name;b.setAttribute('aria-pressed',name===vrTab)
-  b.onclick=()=>{vrTab=name;focusView(name==='顔');vrControls();scrollTo(0,0)}
+  b.onclick=()=>{vrTab=name;demoStart=null;focusView(name==='顔'||name==='髪');vrControls();scrollTo(0,0)}
   $('nav').append(b)
  }
+ if(mode==='sample'&&categories[vrTab])grid()
  for(const [k,title] of Object.entries(fields[vrTab])){
-  if(mode==='file'&&['eyes','brows','lip','jaw','eyeWidth','bangs','tailLength','volume','hem'].includes(k))continue
+  if(mode==='file'&&['tilt','eyes','brows','lip','jaw','eyeWidth','bangs','tailLength','volume','hem'].includes(k))continue
   const row=document.createElement('label'),text=document.createElement('span'),el=document.createElement('input')
   el.name=k;el.setAttribute('aria-label',title)
   if(typeof vrConfig[k]==='string')el.type='color'
@@ -143,26 +117,22 @@ function vrControls(){
   $('section').append(demo)
  }
 }
-const oldNav=[...$('nav').children]
+
 let demoStart=null
 async function change(next,file,keep=false){
  const id=++revision
  pending=true;$('#save').disabled=true;notice.textContent='モデルを準備中…'
  try{
-  if(next!=='classic'&&!r)throw Error('VRM には WebGL 2 が必要です')
+  if(!r)throw Error('VRM には WebGL 2 が必要です')
   const nextConfig=next==='file'&&file&&!keep?{...vrConfig,tint:0}:vrConfig
-  const replacement=next==='classic'?null:await loadVRM(T,next,nextConfig,file)
+  const replacement=await loadVRM(T,next,nextConfig,file)
   if(id!==revision){replacement?.dispose();return}
   vrConfig=nextConfig;demoStart=null;angle=tilt=0;mode=next;selectModel.value=mode;currentFile=file
-  $('#preset').hidden=mode!=='classic'
   $('#glb').hidden=mode==='file'
-  $('#glb').textContent=mode==='sample'?'VRM出力（形・色・揺れ）':'3Dモデル保存 (.glb)'
-  $('#act').value='待機';focusView(true);vrTab='顔'
-  sun.intensity=replacement?1.55:1.85;rim.intensity=replacement?.4:2.2;fill.intensity=replacement?1.5:1.95
-  if(replacement){
-   rig?.dispose();rig=replacement;scene.add(rig.root);dirty=false;vrDirty=false;vrControls()
-   notice.textContent=mode==='sample'?'VRoid Project · HairSample_Female（CC0）をアレンジ':'この端末のみ保存。色や揺れはモデルの対応部位に反映されます。'
-  }else{$('nav').replaceChildren(...oldNav);tab='顔';render();notice.textContent=''}
+  $('#act').value='待機';focusView(mode==='file');vrTab=mode==='file'?'顔':'キャラ'
+  sun.intensity=1.55;rim.intensity=.4;fill.intensity=1.5
+  rig?.dispose();rig=replacement;scene.add(rig.root);vrDirty=false;vrControls()
+  notice.textContent=mode==='sample'?'VRoid Project · HairSample_Female（CC0）':'端末内に保存。色や揺れはモデルの対応部位に反映されます。'
  }catch(e){
   if(id!==revision)return
   selectModel.value=mode;notice.textContent='読込失敗 · '+e.message
@@ -172,30 +142,32 @@ selectModel.onchange=()=>{if(selectModel.value==='file'){selectModel.value=mode;
 $('#modelFile').onchange=e=>{const f=e.target.files[0];if(f)change('file',f);e.target.value=''}
 $('#replace').onclick=()=>$('#modelFile').click()
 $('#reset').onclick=()=>{
- if(mode==='classic'){for(const k in groups[tab])a[k]=defaults[k];render()}
- else{for(const k in fields[vrTab])vrConfig[k]=preset[k];vrControls();vrDirty=true}
+ if(vrTab==='キャラ')vrConfig=settings()
+ else {
+  for(const k in fields[vrTab])vrConfig[k]=preset[k]
+  if(categories[vrTab])vrConfig[categories[vrTab][0]]=0
+ }
+ vrControls();vrDirty=true
 }
 $('#save').onclick=async()=>{
- if(pending)return
+ if(pending||!rig)return
  try{
   if(mode==='file'&&currentFile)await storage(currentFile)
-  if(mode==='classic')localStorage.setItem('hana-avatar-v1',JSON.stringify(a))
   localStorage.setItem('hana-vrm-1',JSON.stringify({source:mode,config:vrConfig}))
   location.href='../world/?view=third'
  }catch{notice.textContent='端末に保存できません。空き容量を確認してください'}
 }
 $('#out').onclick=()=>{
- let l=document.createElement('a'),data=mode==='classic'?{version:1,avatar:a}:{version:2,source:mode,config:vrConfig}
+ let l=document.createElement('a'),data={version:2,source:mode,config:vrConfig}
  l.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(data));l.download='hana-avatar.json';l.click()
 }
 $('#load').onclick=()=>$('#file').click()
 $('#file').onchange=async e=>{try{
  let f=e.target.files[0];if(f.size>16000)throw Error()
  let d=JSON.parse(await f.text())
- if(d.version===1&&d.avatar?.height){a=normalize(d.avatar);await change('classic')}
- else if(d.version===2&&d.config){vrConfig=settings(d.config);if(d.source==='file'&&mode!=='file'){notice.textContent='元の VRM を選んでください';$('#modelFile').click()}else await change(d.source==='file'?'file':'sample',currentFile,true)}
+ if(d.version===2&&d.config){vrConfig=settings(d.config);if(d.source==='file'&&mode!=='file'){notice.textContent='元の VRM を選んでください';$('#modelFile').click()}else await change(d.source==='file'?'file':'sample',currentFile,true)}
  else throw Error()
 }catch{notice.textContent='形式が違います'}e.target.value=''}
-if(!r)selectModel.value="classic"
-if(r)change(['classic','file'].includes(historyVR.source)?historyVR.source:'sample')
+if(!r){notice.textContent='WebGL 2 を有効にしてください';$('#save').disabled=true}
+else change(historyVR.source==='file'?'file':'sample')
 </script></html>
