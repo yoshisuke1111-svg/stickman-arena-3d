@@ -1,0 +1,49 @@
+<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>花霞の里｜管理室</title>
+<style>
+body{max-width:900px;margin:auto;background:#f4efe5;color:#403533;font:15px system-ui;padding:14px}h1,h2{font:600 23px serif}h2{font-size:19px;color:#875150}section{border-radius:12px;background:#fffcf6;margin-bottom:12px;padding:12px 18px}button,a,input,select{font:inherit;padding:9px;border-radius:7px;color:inherit;background:#eee7dd;border:0;max-width:100%;box-sizing:border-box}button,a{background:#2b564e;color:white;text-decoration:none;cursor:pointer}label{display:inline-block;margin:5px}input[type=number]{width:90px}pre{white-space:pre-wrap}header{position:sticky;top:0;background:#f4efe5;padding:10px 0}#info{color:#914536}#items div{margin:6px 0}p{line-height:1.6}#tools button{margin:4px}
+</style><h1>花霞の里　管理室</h1>
+<form><input type=password autocomplete=current-password placeholder="管理キー" required><button>ログイン</button> <a href="../world/">里へ</a></form>
+<header><button id=publish hidden>設定を公開</button> <span id=info role=status></span></header>
+<main hidden>
+<section><h2>空と季節</h2><div id=sky></div><h2>プレイヤーの初期設定</h2><div id=player></div></section>
+<section><h2>追加配置</h2><p>中央の橋が原点。東が +X、南が +Z。川沿いの Z −6〜6 m を除く。最大60件。</p><div id=items></div><button id=add>＋ 追加</button></section>
+<section id=tools><h2>保存と復元</h2><p>公開設定は次回入場時に反映。サーバー休止・再起動で初期値に戻ります。公開時にこの端末にも控えを保存します。</p>
+<button id=backup>端末の控えを読む</button><button id=out>JSON出力</button><button id=load>読込</button><input hidden type=file id=file accept=".json"><button id=logout>ログアウト</button></section>
+<section><h2>この端末の直近の散策</h2><pre id=stats></pre><button id=test>手追跡の合成テスト</button><pre id=result></pre></section>
+</main>
+<script type=module>
+import {runQA} from '../qa.mjs'
+const $=s=>document.querySelector(s),say=s=>$('#info').textContent=s
+let key='',rev,state
+async function api(write){
+ say('接続中… 休止中は起動までしばらくかかります')
+ let r=await fetch('https://hanagasumi-control.onrender.com/admin',{method:write?'PUT':'GET',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:write?JSON.stringify({rev,state}):undefined})
+ if(!r.ok)throw Error(({401:'管理キーを確認してください',409:'他の更新があります。JSONを保存して再ログインしてください',400:'数値と配置範囲を確認してください'})[r.status]||'接続エラー '+r.status)
+ ;({rev,state}=await r.json());render();$('form').hidden=true;$('#publish').hidden=$('main').hidden=false;say(write?'公開しました':'接続済み')
+ if(write)try{localStorage.setItem('hana-backup',JSON.stringify(state))}catch{say('公開済み。端末保存に失敗しました')}
+}
+$('form').onsubmit=e=>{e.preventDefault();key=$('input').value;$('input').value='';api(false).catch(e=>say(e.message))}
+$('#publish').onclick=async()=>{try{$('main').inert=true;$('#publish').disabled=true;await api(true)}catch(e){say(e.message)}finally{$('main').inert=false;$('#publish').disabled=false}}
+function field(parent,obj,k,label,options){
+ let l=document.createElement('label'),el=document.createElement(typeof options[0]==='string'?'select':'input')
+ if(el.tagName==='SELECT')options.forEach(v=>el.add(new Option(v,v)))
+ else{el.type='number';[el.min,el.max,el.step=1]=options}
+ el.value=obj[k];el.oninput=()=>{obj[k]=el.type==='number'?el.valueAsNumber:el.value;say('未公開の変更あり')};l.append(label+' ',el);parent.append(l)
+}
+function render(){
+ let sky=$('#sky'),player=$('#player'),items=$('#items');[sky,player,items].forEach(e=>e.replaceChildren())
+ field(sky,state,'hour','時刻',[0,23]);field(sky,state,'mist','霧',[3,35]);field(sky,state,'weather','天気',['晴れ','雨','雪']);field(sky,state,'season','季節',['春','夏','秋','冬'])
+ field(player,state,'speed','速度 m/s',[1,12,.05]);field(player,state,'eye','目線 cm',[100,220])
+ for(let k of ['x','z'])field(player,state,k,k.toUpperCase(),[-499,499])
+ state.objects.forEach((o,i)=>{let row=document.createElement('div');items.append(row);field(row,o,'kind','#'+(i+1),['桜','民家','灯籠']);for(let k of ['x','z'])field(row,o,k,k,[-498,498]);let b=document.createElement('button');b.textContent='削除';b.onclick=()=>{state.objects.splice(i,1);render();say('未公開の変更あり')};row.append(b)})
+}
+$('#add').onclick=()=>{if(state.objects.length>=60)return say('上限60件');state.objects.push({kind:'桜',x:32+state.objects.length*5,z:12});render();say('未公開の変更あり')}
+$('#logout').onclick=()=>location.reload()
+$('#out').onclick=()=>{let a=document.createElement('a');a.href='data:application/json,'+encodeURIComponent(JSON.stringify(state));a.download='village.json';a.click()}
+function restore(s){try{let d=JSON.parse(s);if(!Array.isArray(d.objects)||d.objects.length>60||d.objects.some(o=>!o?.kind))throw Error();state=d;render();say('復元しました。公開前に確認してください')}catch{say('有効な控えがありません')}}
+$('#backup').onclick=()=>restore(localStorage.getItem('hana-backup'))
+$('#load').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{let f=e.target.files[0];if(f?.size<12000)restore(await f.text());else say('ファイルを確認してください');e.target.value=''}
+setInterval(()=>{if(!$('main').hidden)$('#stats').textContent=localStorage.getItem('hana-stats')||'記録なし'},1000)
+$('#test').onclick=()=>{let q=runQA(10000);$('#result').textContent=q.cases+'件 / 失敗 '+q.failed+'件\n'+JSON.stringify(q.trackingSummary)+'\n'+q.note}
+</script></html>

@@ -1,0 +1,37 @@
+<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>花霞の里｜身支度</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:45% 55%;color:#453734;background:#fff9ef;font:15px system-ui}aside{height:100dvh;position:sticky;top:0;background:radial-gradient(ellipse,#fff3cf,#edcabc 70%,#b58287);display:grid;grid-template-rows:1fr auto auto;text-align:center;padding:10px}canvas{width:100%;height:100%;min-height:0;touch-action:none}main{padding:0 6% 24px}label,header{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #e2dacf}header{background:#fff9ef;position:sticky;top:0;font:600 22px serif}input,select{width:55%;accent-color:#386258}input[type=color]{height:36px}button,select,a{font:14px system-ui;border:0;padding:9px;border-radius:8px;background:#e7dfd1;color:inherit;text-decoration:none}button,a{background:#355d54;color:white;margin:3px}small{padding:5px}h3{font:600 18px serif;color:#955747}@media(orientation:portrait){body{display:block}aside{position:relative;height:53dvh}}
+</style>
+<aside><canvas></canvas><small>左右にドラッグで回転</small><div><select id=act><option>待機<option>歩行<option>走行<option>手振り<option>着席</select><button id=front>正面</button></div></aside>
+<main><header>身支度 <button id=save>保存して里へ</button></header><section></section><p id=status></p><button id=reset>初期値</button><button id=out>JSON出力</button><button id=load>読込</button><input type=file hidden accept=".json" id=file><a href="../world/">戻る</a></main>
+<script type=module>
+import {defaults,ranges,choices,readAvatar,normalize,drawAvatar} from './avatar.mjs'
+const $=s=>document.querySelector(s),c=$('canvas'),ctx=c.getContext('2d'),labels='身長 cm,体幅 %,脚 %,腕 %,髪型,髪色,肌,瞳,上着,上着の色,ボトム,生地,靴,装飾,表情,眼鏡'.split(',')
+let a=readAvatar(),angle=0
+function render(){
+ $('section').replaceChildren()
+ Object.keys(defaults).forEach((k,i)=>{
+ if([0,4,8,13].includes(i)){let h=document.createElement('h3');h.textContent=({0:'体格',4:'顔と髪',8:'服装',13:'仕上げ'})[i];$('section').append(h)}
+ let row=document.createElement('label'),title=document.createElement('span'),el=document.createElement(choices[k]?'select':'input')
+ if(choices[k])choices[k].forEach(v=>el.add(new Option(v,v)))
+ else if(ranges[k]){el.type='range';[el.min,el.max]=ranges[k]}
+ else el.type=k==='glasses'?'checkbox':'color'
+ if(k==='glasses')el.checked=a[k];else el.value=a[k]
+ el.oninput=()=>{a[k]=ranges[k]?+el.value:k==='glasses'?el.checked:el.value;title.textContent=labels[i]+(ranges[k]?' '+a[k]:'')}
+ el.oninput();row.append(title,el);$('section').append(row)
+ })
+}
+render()
+let last;c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);last=e.clientX};c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){angle+=(e.clientX-last)*.02;last=e.clientX}}
+$('#front').onclick=()=>angle=0
+function draw(t){
+ let w=c.clientWidth*2,h=c.clientHeight*2;if(w!==c.width||h!==c.height){c.width=w;c.height=h}
+ ctx.clearRect(0,0,w,h);ctx.fillStyle='#54313330';ctx.beginPath();ctx.ellipse(w/2,h*.93,w*.22,h*.036,0,0,7);ctx.fill()
+ drawAvatar(ctx,a,t/1000,$('#act').value,angle,w/2,h*.93,Math.min(w*1.24,h*.42));requestAnimationFrame(draw)
+}requestAnimationFrame(draw)
+$('#reset').onclick=()=>{a=normalize();render()}
+$('#save').onclick=()=>{try{localStorage.setItem('hana-avatar-v1',JSON.stringify(a));location.href='../world/?view=third'}catch{$('#status').textContent='保存不可。JSONで出力してください'}}
+$('#out').onclick=()=>{let l=document.createElement('a');l.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({version:1,avatar:a}));l.download='hana-avatar.json';l.click()}
+$('#load').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{try{let f=e.target.files[0];if(f.size>16000)throw Error();let d=JSON.parse(await f.text());if(d.version!==1||!d.avatar?.height)throw Error();a=normalize(d.avatar);render();$('#status').textContent='読み込みました'}catch{$('#status').textContent='形式が違います'}e.target.value=''}
+</script></html>
