@@ -1,8 +1,8 @@
 'use strict';
-const $=id=>document.getElementById(id), state={base:null,files:[],selected:null,original:'',csrf:null,busy:false}, BRANCH='nenmatsu-2026';
+const $=id=>document.getElementById(id), state={base:null,files:[],selected:null,original:'',csrf:null,busy:false,canPublish:false}, BRANCH='nenmatsu-2026';
 function status(s,error=false){$('status').textContent=s;$('status').className=error?'error':''}
 function report(s,error=false){$('progress').textContent=s;$('progress').className=error?'error':''}
-async function api(url,body){const r=await fetch('/api/'+url,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Studio-CSRF':state.csrf||''},body:body===undefined?undefined:JSON.stringify(body)});let j;try{j=await r.json()}catch{throw Error('通信エラー（'+r.status+'）')};if(!r.ok){if(r.status===401&&!['login','session'].includes(url)){state.csrf=null;$('studio').hidden=true;$('login').hidden=false;$('logout').hidden=true}throw Error(j.error||'通信エラー')}return j}
+async function api(url,body){const r=await fetch('/api/'+url,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Studio-CSRF':state.csrf||''},body:body===undefined?undefined:JSON.stringify(body)});let j;try{j=await r.json()}catch{throw Error('通信エラー（'+r.status+'）')};if(!r.ok){if(r.status===401||r.status===403)state.canPublish=false;throw Error(j.error||'通信エラー')}return j}
 async function task(fn){if(state.busy)return;state.busy=true;try{await fn()}catch(e){status(e.message,true);report(e.message,true)}finally{state.busy=false}}
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 function button(text,fn){const b=node('button',text);b.type='button';b.onclick=fn;return b}
@@ -14,9 +14,7 @@ async function load(){resetReview();const d=await api('files');state.base=d.sha;
 async function openFile(p){if(hasLocal()&&!confirm('未登録の編集を破棄しますか？'))return;const d=await api('file?path='+encodeURIComponent(p));if(d.base!==state.base){await load();throw Error('別の更新がありました。最新のファイルを選択してください')}state.selected={path:p,sha:d.sha};state.original=d.content;$('title').textContent=p.split('/').pop();$('filepath').textContent=p;$('code').value=d.content;$('code').readOnly=false;$('copy').disabled=false;$('before').value=$('after').value='';$('editArea').hidden=false;for(const id of ['stageFull','selection','resetCode','deleteFile','stagePartial','findNext','copySelection'])$(id).disabled=false;codeStatus();draw();await showHistory(p)}
 async function showHistory(p){$('versions').replaceChildren(node('p','読み込み中…','muted'));const versions=await api('history?path='+encodeURIComponent(p));$('versions').replaceChildren();if(!versions.length)$('versions').append(node('p','履歴がありません。','muted'));for(const v of versions){const row=node('div',undefined,'version'),s=node('span',v.message);s.append(node('small',new Date(v.date).toLocaleString('ja-JP')+' · '+v.sha.slice(0,7)));row.append(s,button('この版に復元',()=>task(()=>inspect({path:p,revision:v.sha}))));$('versions').append(row)}}
 $('deletedHistory').onclick=()=>task(async()=>{const p=prompt('削除したファイルのパス');if(!p)return;if(state.files.some(f=>f.path===p))return openFile(p);if(hasLocal()&&!confirm('未登録の編集を破棄しますか？'))return;state.selected={path:p,deleted:true};state.original='';$('title').textContent='削除済みファイル';$('filepath').textContent=p;$('editArea').hidden=false;$('code').value='';$('code').readOnly=true;$('copy').disabled=true;for(const id of ['stageFull','selection','resetCode','deleteFile','stagePartial','findNext','copySelection'])$(id).disabled=true;codeStatus();await showHistory(p)});
-$('loginForm').onsubmit=e=>{e.preventDefault();const password=new FormData(e.currentTarget).get('password');e.currentTarget.reset();task(async()=>{const r=await api('login',{password});state.csrf=r.csrf;$('login').hidden=true;$('studio').hidden=false;$('logout').hidden=false;await load();status('ログインしました')})};
-$('logout').onclick=()=>task(async()=>{if(($('patch').value||hasLocal())&&!confirm('編集中の内容は消えます。ログアウトしますか？'))return;await api('logout',{});location.reload()});
-$('reload').onclick=()=>task(async()=>{if(hasLocal()&&!confirm('未登録の編集を破棄しますか？'))return;await load();status('最新のファイルを読み込みました。修正データは保持しています。')});
+$('reload').onclick=()=>task(async()=>{if(hasLocal()&&!confirm('未登録の編集を破棄しますか？'))return;await startSession();await load();status('最新のファイルを読み込みました。修正データは保持しています。')});
 $('search').oninput=draw;
 function copy(s){if(!s)throw Error('コピーする文字列を選択してください');return navigator.clipboard.writeText(s)}
 $('copy').onclick=()=>task(async()=>{await copy($('code').value);status('全体をコピーしました')});
@@ -40,6 +38,20 @@ $('patch').oninput=resetReview;$('discard').onclick=resetReview;
 $('inspect').onclick=()=>task(()=>inspect());$('undo').onclick=()=>task(()=>inspect(null,true));
 $('example').onclick=()=>{if($('patch').value&&!confirm('修正データを記入例で上書きしますか？'))return;resetReview();$('patch').value='@@ 年末2026\n@@ メモ 部分修正の例\n@@ 置換 '+(state.selected?.path||'main.js')+'\n@@ 検索\nここに更新前のコード\n@@ コード\nここに更新後のコード'};
 $('promptCopy').onclick=()=>task(async()=>{const f=state.selected,s=selection();await copy(format+(f?'\n対象 '+f.path+'\n版 '+f.sha+(s?'\n選択コード:\n'+s:'') :''));status('修正依頼の書式をコピーしました')});
-$('publish').onclick=()=>task(async()=>{if(hasLocal())throw Error('未登録の編集を先に処理してください');const r=review;if(!r)throw Error('もう一度確認してください');if(!confirm('年末の暇つぶし本番の '+r.count+' ファイルを更新します。GitHub保存後にRenderが自動デプロイします。公開しますか？'))return;$('review').hidden=true;review=null;report('GitHubに保存中…');const result=await api('publish',{...r.input,hash:r.hash,confirm:BRANCH});if(r.input.source===$('patch').value)$('patch').value='';const msg='GitHubに保存しました: '+result.sha+'。公開完了は上部のRenderデプロイ状況で確認してください。';try{await load()}catch{report(msg+' 一覧は再読み込みしてください。',true);return}report(msg);status(msg)});
-task(async()=>{const r=await api('session');if(r.direct){$('patInfo').hidden=false;$('credential').textContent='GitHub専用トークン'}if(!r.ready){$('setup').hidden=false;$('loginForm').hidden=true;return}if(r.authenticated){state.csrf=r.csrf;$('login').hidden=true;$('studio').hidden=false;$('logout').hidden=false;await load()}});
-
+async function startSession(){const r=await api('session');state.csrf=r.csrf;state.canPublish=r.canPublish}
+async function commitReviewed(token){
+ if(hasLocal())throw Error('未登録の編集を先に処理してください');const r=review;if(!r)throw Error('もう一度確認してください');
+ report('GitHubに保存中…');const result=await api('publish',{...r.input,hash:r.hash,confirm:BRANCH,...(token?{token}:{})});
+ state.canPublish=result.canPublish;review=null;$('review').hidden=true;
+ if(r.input.source===$('patch').value)$('patch').value='';
+ const msg='GitHubに保存しました: '+result.sha+'。公開完了は上部のRenderデプロイ状況で確認してください。';
+ try{await load()}catch{report(msg+' 一覧は再読み込みしてください。',true);return}report(msg);status(msg);
+}
+$('publish').onclick=()=>task(async()=>{
+ if(hasLocal())throw Error('未登録の編集を先に処理してください');const r=review;if(!r)throw Error('もう一度確認してください');
+ if(!state.canPublish){$('publishSummary').textContent=r.count+' ファイルを本番に反映します。';$('publishToken').value='';$('publishDialog').showModal();return}
+ if(confirm('本番の '+r.count+' ファイルを公開しますか？'))await commitReviewed();
+});
+$('cancelPublish').onclick=()=>{$('publishToken').value='';$('publishDialog').close()};
+$('publishForm').onsubmit=e=>{e.preventDefault();const token=$('publishToken').value.trim();$('publishToken').value='';$('publishDialog').close();task(()=>commitReviewed(token))};
+task(async()=>{status('ファイル一覧を読み込み中…');await startSession();await load();status('')});

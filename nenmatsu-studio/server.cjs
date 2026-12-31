@@ -1,7 +1,7 @@
 'use strict';
 const http=require('node:http'), fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto'), {spawnSync}=require('node:child_process');
 const REPO='yoshisuke1111-svg/stickman-arena-3d', LIVE='nenmatsu-2026';
-const MAX=4*1024*1024, sessions=new Map(), failures=new Map();
+const MAX=4*1024*1024;
 const err=(status,message)=>Object.assign(new Error(message),{status});
 function filePath(p){
  if(typeof p!=='string'||!p.length||p.length>220||p.split('/').some(s=>!s||s==='.'||s==='..'||s.startsWith('.')||!/^[-\p{L}\p{N}_. ]+$/u.test(s))||/^(?:node_modules|dist|developer-studio|nenmatsu-studio)\//i.test(p))throw err(400,'無効・対象外のファイル名');
@@ -20,7 +20,7 @@ function syntax(p,s,live=false){
  for(const m of s.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){const a=m[1],t=a.match(/\btype\s*=\s*["']?([^"'\s>]+)/i)?.[1]?.toLowerCase();if(!/\bsrc\s*=/i.test(a)&&(!t||['module','text/javascript','application/javascript'].includes(t)))js(m[2],t==='module');}}
 }
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
-function github(token,fetcher=fetch){return async (url,method='GET',data)=>{const r=await fetcher('https://api.github.com/repos/'+REPO+url,{method,headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'nenmatsu-developer-studio','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw err(r.status===404?404:r.status===409||r.status===422?409:502,'GitHubの処理に失敗しました（'+r.status+'）');return r.json();};}
+function github(token,fetcher=fetch){return async (url,method='GET',data)=>{const r=await fetcher('https://api.github.com/repos/'+REPO+url,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'nenmatsu-developer-studio','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw err(r.status===404?404:r.status===409||r.status===422?409:r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?429:502,r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?'GitHubの読み取り制限です。少し待って再読み込みしてください':'GitHubの処理に失敗しました（'+r.status+'）');return r.json();};}
 function service(gh){
  async function head(branch){if(branch!==LIVE)throw err(403,'年末専用ブランチのみ利用できます');return (await gh('/git/ref/heads/'+branch)).object.sha}
  async function tree(branch){const sha=await head(branch),c=await gh('/git/commits/'+sha),t=await gh('/git/trees/'+c.tree.sha+'?recursive=1');if(t.truncated)throw err(502,'ファイル一覧が大きすぎます');return {sha,tree:c.tree.sha,files:t.tree.filter(x=>x.type==='blob'&&(()=>{try{filePath(x.path);return true}catch{return false}})()).map(x=>({path:x.path,sha:x.sha,size:x.size,mode:x.mode}))}}
@@ -38,60 +38,86 @@ function service(gh){
  return {head,tree,read,history,plan,publish};
 }
 function safeEqual(a,b){const h=x=>crypto.createHash('sha256').update(String(x)).digest();return crypto.timingSafeEqual(h(a),h(b))}
+// Anonymous guests can work on the public repository; only the verified owner can publish.
+function cachedGithub(gh){
+ const cache=new Map(),pending=new Map();let bytes=0,generation=0;
+ function clear(){cache.clear();pending.clear();bytes=0;generation++}
+ async function get(url,method='GET',data){
+  if(method!=='GET')throw err(403,'公開読み取り専用');
+  const now=Date.now(),old=cache.get(url);if(old&&old.until>now)return old.value;
+  if(pending.has(url))return pending.get(url);
+  if(pending.size>=16)throw err(429,'読み取りが混み合っています');
+  const version=generation;
+  const req=(async()=>{const value=await gh(url);if(version!==generation)return value;
+   const size=Buffer.byteLength(JSON.stringify(value));
+   if(size<=2*1024*1024){
+    if(cache.has(url)){bytes-=cache.get(url).size;cache.delete(url)}
+    while(cache.size>=64||bytes+size>12*1024*1024){const k=cache.keys().next().value;if(!k)break;bytes-=cache.get(k).size;cache.delete(k)}
+    const ttl=url.startsWith('/git/ref/')?8000:url.startsWith('/commits?')?45000:300000;
+    cache.set(url,{value,size,until:Date.now()+ttl});bytes+=size;
+   }
+   return value;
+  })();pending.set(url,req);try{return await req}finally{if(pending.get(url)===req)pending.delete(url)}
+ }
+ return {get,clear};
+}
+async function verifyOwner(token){
+ if(typeof token!=='string'||!/^github_pat_[A-Za-z0-9_]{30,250}$/.test(token))throw err(401,'公開には所有者のGitHub専用トークンが必要です');
+ const r=await fetch('https://api.github.com/user',{headers:{Authorization:'Bearer '+token,'User-Agent':'nenmatsu-developer-studio'},redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!r.ok||(await r.json()).id!==349699510)throw err(401,'GitHub専用トークンを確認してください');
+ const svc=service(github(token));
+ try{await svc.head(LIVE)}catch{throw err(403,'専用トークンの対象リポジトリと権限を確認してください')}
+ return svc;
+}
 function app(options={}){
- const password=options.password??process.env.STUDIO_PASSWORD,token=options.token??process.env.GITHUB_TOKEN,ready=!!(password&&password.length>=12&&token),configured=options.svc??service(github(token||'')),direct=!password&&!token;
- const staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
+ const cache=cachedGithub(github('')),publicSvc=options.publicSvc??service(cache.get),authorize=options.authorize??verifyOwner;
+ const sessions=new Map(),staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
+ const newId=()=>crypto.randomBytes(32).toString('hex'),lifetime=3600000;
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});res.end(typeof data==='string'?data:JSON.stringify(data))}
- async function body(req){let a=[],n=0;for await(const b of req){n+=b.length;if(n>MAX)throw err(413,'送信サイズが大きすぎます');a.push(b)}try{return JSON.parse(Buffer.concat(a).toString('utf8'))}catch{throw err(400,'無効な入力')}}
+ async function body(req){let a=[],n=0;for await(const b of req){n+=b.length;if(n>MAX)throw err(413,'送信サイズが大きすぎます');a.push(b)}try{const v=JSON.parse(Buffer.concat(a).toString('utf8'));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{throw err(400,'無効な入力')}}
+ function guest(res){
+  const now=Date.now();for(const [k,v] of sessions)if(v.expires<now)sessions.delete(k);
+  if(sessions.size>=128){const k=[...sessions].find(([,v])=>!v.personal)?.[0];if(k)sessions.delete(k);else throw err(429,'利用が混み合っています')}
+  const id=newId(),session={csrf:newId(),expires:now+lifetime,review:null,attempts:0,lastPreview:0};
+  sessions.set(id,session);setTimeout(()=>sessions.delete(id),lifetime).unref();
+  res.setHeader('Set-Cookie','studio='+id+'; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age='+lifetime/1000);return session;
+ }
  return http.createServer(async(req,res)=>{try{
- const u=new URL(req.url,'http://localhost'),p=u.pathname,method=req.method;const sid=(req.headers.cookie||'').match(/(?:^|;\s*)studio=([a-f0-9]{64})(?:;|$)/)?.[1];const session=sessions.get(sid);const valid=session&&session.expires>Date.now();
- if(method==='GET'&&p==='/healthz')return send(res,200,{ok:true});
- if(method==='GET'&&Object.hasOwn(staticFiles,p))return send(res,200,fs.readFileSync(path.join(__dirname,staticFiles[p]),'utf8'),p==='/'?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
- if(method==='GET'&&p==='/api/session')return send(res,200,{ready:ready||direct,direct,authenticated:!!valid,csrf:valid?session.csrf:null});
- if(method==='POST'&&p==='/api/login'){
- if(!ready&&!direct)throw err(503,'Renderで認証情報を設定してください');
- if(req.headers['sec-fetch-site']&& !['same-origin','none'].includes(req.headers['sec-fetch-site']))throw err(403,'不正なリクエスト');
- const ip=req.socket.remoteAddress,now=Date.now(),f=failures.get(ip)||{n:0,until:0};if(f.until>now&&f.n>=8)throw err(429,'時間をおいて再試行してください');
- if(failures.size>1000){for(const [k,v] of failures)if(v.until<now)failures.delete(k);if(failures.size>1000)throw err(429,'時間をおいて再試行してください')}
- const b=await body(req);if(!b||typeof b!=='object')throw err(400,'無効な入力');
- let personal;
- if(direct&&typeof b.password==='string'&&/^github_pat_[A-Za-z0-9_]{30,250}$/.test(b.password)){
-  const r=await fetch('https://api.github.com/user',{headers:{Authorization:'Bearer '+b.password,'User-Agent':'nenmatsu-developer-studio'},redirect:'error',signal:AbortSignal.timeout(15000)});
-  if(r.ok&&(await r.json()).id===349699510){
-   personal=service(github(b.password));
-   try{await personal.head(LIVE)}catch{throw err(403,'専用トークンの対象リポジトリと権限を確認してください')}
+  const u=new URL(req.url,'http://localhost'),p=u.pathname,method=req.method;const sid=(req.headers.cookie||'').match(/(?:^|;\s*)studio=([a-f0-9]{64})(?:;|$)/)?.[1];
+  let session=sessions.get(sid);if(session?.expires<=Date.now()){sessions.delete(sid);session=undefined}
+  if(method==='GET'&&p==='/healthz')return send(res,200,{ok:true});
+  if(method==='GET'&&Object.hasOwn(staticFiles,p))return send(res,200,fs.readFileSync(path.join(__dirname,staticFiles[p]),'utf8'),p==='/'?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
+  if(method==='GET'&&p==='/api/session'){session=session||guest(res);return send(res,200,{csrf:session.csrf,canPublish:!!session.personal})}
+  const svc=session?.personal||publicSvc,branch=LIVE;
+  if(method==='GET'&&p==='/api/files'){const t=await svc.tree(branch);return send(res,200,{...t,files:t.files.filter(f=>f.mode==='100644'&&f.size<=1024*1024)})}
+  if(method==='GET'&&p==='/api/file'){const t=await svc.tree(branch),p=filePath(u.searchParams.get('path'));if(!t.files.some(f=>f.path===p&&f.mode==='100644'&&f.size<=1024*1024))throw err(404,'編集対象ファイルが見つかりません');return send(res,200,{...await svc.read(p,t.sha),base:t.sha})}
+  if(method==='GET'&&p==='/api/history')return send(res,200,await svc.history(u.searchParams.get('path'),branch));
+  if(method==='POST'&&(!session||!safeEqual(req.headers['x-studio-csrf']||'',session.csrf)||req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site'])))throw err(403,'セッションを再読み込みしてください');
+  if(method==='POST'&&p==='/api/preview'){
+   if(session.previewBusy||Date.now()-session.lastPreview<500)throw err(429,'検証中です。再度確認してください');
+   session.previewBusy=true;session.lastPreview=Date.now();session.review=null;
+   try{const data=await body(req),{preview}=await svc.plan(branch,data);
+    session.review={hash:preview.hash,expires:Date.now()+900000};return send(res,200,preview);
+   }finally{session.previewBusy=false}
   }
- }
- if(direct?!personal:typeof b.password!=='string'||!safeEqual(b.password,password)){failures.set(ip,{n:f.until>now?f.n+1:1,until:now+600000});throw err(401,direct?'所有者の専用トークンを確認してください':'パスワードが違います')}
- failures.delete(ip);for(const [k,v] of sessions)if(v.expires<now)sessions.delete(k);if(sid)sessions.delete(sid);
- const id=crypto.randomBytes(32).toString('hex'),csrf=crypto.randomBytes(32).toString('hex');const lifetime=direct?3600000:8*3600000;
- if(sessions.size>=32)throw err(429,'ログイン中の端末数が多すぎます');sessions.set(id,{csrf,personal,expires:now+lifetime});
- setTimeout(()=>sessions.delete(id),lifetime).unref();
- res.setHeader('Set-Cookie','studio='+id+'; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age='+lifetime/1000);return send(res,200,{csrf});
- }
- const svc=session?.personal||configured;
- if(!valid||(!ready&&!session.personal))throw err(401,'ログインしてください');
- if(method==='POST'&&!safeEqual(req.headers['x-studio-csrf']||'',session.csrf))throw err(403,'セッションを再読み込みしてください');
- const branch=LIVE;
- if(method==='GET'&&p==='/api/files'){const t=await svc.tree(branch);return send(res,200,{...t,files:t.files.filter(f=>f.mode==='100644'&&f.size<=1024*1024)})}
- if(method==='GET'&&p==='/api/file'){const t=await svc.tree(branch),p=filePath(u.searchParams.get('path'));if(!t.files.some(f=>f.path===p&&f.mode==='100644'&&f.size<=1024*1024))throw err(404,'編集対象ファイルが見つかりません');return send(res,200,{...await svc.read(p,t.sha),base:t.sha})}
- if(method==='GET'&&p==='/api/history')return send(res,200,await svc.history(u.searchParams.get('path'),branch));
- if(method==='POST'&&p==='/api/preview'){
-  session.review=null;
-  const data=await body(req),{preview}=await svc.plan(branch,data);
-  session.review={hash:preview.hash,expires:Date.now()+900000};
-  return send(res,200,preview);
- }
- if(method==='POST'&&p==='/api/publish'){
-  const data=await body(req),review=session.review;
-  if(!review||review.expires<Date.now()||review.hash!==data.hash)throw err(409,'変更内容を再確認してください');
-  session.review=null;
-  return send(res,200,await svc.publish(branch,data,review.hash));
- }
- if(method==='POST'&&p==='/api/logout'){sessions.delete(sid);res.setHeader('Set-Cookie','studio=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0');return send(res,200,{ok:true})}
- throw err(404,'ページがありません');
+  if(method==='POST'&&p==='/api/publish'){
+   const {token,...data}=await body(req),review=session.review;
+   if(!review||review.expires<Date.now()||review.hash!==data.hash)throw err(409,'変更内容を再確認してください');
+   if(session.publishing)throw err(409,'公開中です');
+   session.publishing=true;
+   try{
+    let personal=session.personal;
+    if(!personal){
+     if(session.attempts>=8)throw err(429,'公開権限の確認回数が上限です。ページを新しく開いてください');
+     session.attempts++;personal=await authorize(token);
+     if(!personal)throw err(401,'公開には所有者のGitHub専用トークンが必要です');
+    }
+    session.review=null;const result=await personal.publish(branch,data,review.hash);
+    session.personal=personal;session.attempts=0;cache.clear();return send(res,200,{...result,canPublish:true});
+   }finally{session.publishing=false}
+  }
+  throw err(404,'ページがありません');
  }catch(e){send(res,e.status||500,{error:e.status?e.message:'サーバーでエラーが発生しました'})}});
 }
 if(require.main===module)app().listen(Number(process.env.PORT)||10000,'0.0.0.0');
-module.exports={app,service,syntax,filePath};
-
+module.exports={app,service,syntax,filePath,verifyOwner,cachedGithub};
