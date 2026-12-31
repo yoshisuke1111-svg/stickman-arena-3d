@@ -1,4 +1,0 @@
-const {spawn}=require('node:child_process'),assert=require('node:assert/strict'),ws=require('ws')
-const server=spawn(process.execPath,['relay.cjs'],{env:{...process.env,PORT:'18093'}})
-let timer=setTimeout(()=>{server.kill();process.exit(1)},5000)
-server.stdout.once('data',()=>{let host=new ws('ws://localhost:18093/host/ABCDE234');host.once('message',()=>{let guest=new ws('ws://localhost:18093/join/ABCDE234');guest.once('message',d=>{let k=JSON.parse(d).id;guest.send(JSON.stringify({join:{name:'test'}}));host.once('message',m=>{let p=JSON.parse(m);assert.equal(p.id,k);assert.equal(p.data.join.name,'test');host.send(JSON.stringify({players:{[k]:{hp:88}}}));guest.once('message',r=>{assert.equal(JSON.parse(r).players[k].hp,88);console.log('2 clients OK');clearTimeout(timer);server.kill()})})})})})

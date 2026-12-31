@@ -1,1 +1,0 @@
-const fs=require('fs');fs.mkdirSync('dist',{recursive:true});require('esbuild').buildSync({entryPoints:['main.js'],bundle:true,minify:true,outfile:'dist/main.js',legalComments:'inline'});for(const f of ['index.html','cover.webp'])fs.copyFileSync(f,'dist/'+f)
