@@ -1,7 +1,8 @@
 import {attachImported,animateImported,showOnlyArms} from './imported-avatar.js'
 import * as T from 'three'
 import {CameraMotion} from './camera-motion.mjs'
-import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt,GRID,floorAt} from './sim.mjs'
+import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt,GRID,floorAt,piece} from './sim.mjs'
+import {frame} from './fracture.mjs'
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.05,12000)
 let renderer,sky=new T.Color(0xb7c7d0),sun=new T.DirectionalLight(0xffe4ce,2.5),hemi=new T.HemisphereLight(0xe0e9f3,0x787067,1.2)
 sun.position.set(-65,95,50);scene.add(sun,hemi,sun.target);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:230});sun.shadow.camera.updateProjectionMatrix();sun.shadow.mapSize.set(1536,1536);sun.shadow.normalBias=.025;sun.shadow.bias=-.00015;scene.background=sky;scene.fog=new T.FogExp2(sky,.00048)
@@ -30,7 +31,7 @@ function paintGround(s){let a=groundGeo.attributes.position;if(!baseHeights){bas
 let snowy=!!s?.rules.snow,snow=new T.Color(0xe3e9ed);for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),c=s?.craters?.[Math.round(x/(s?.craterStep||24))+','+Math.round(z/(s?.craterStep||24))]||0;a.setY(i,Math.max(-500,baseHeights[i]-c)-.045);let b=i*3;if(c>.05){gc.set(0x665b4d);gc.multiplyScalar(.85+hash(Math.round(x/24),Math.round(z/24))*.32);colors[b]=gc.r;colors[b+1]=gc.g;colors[b+2]=gc.b}else if(snowy&&zone(x,z)!=='lake'){colors[b]=snow.r;colors[b+1]=snow.g;colors[b+2]=snow.b}else{colors[b]=baseColors[b];colors[b+1]=baseColors[b+1];colors[b+2]=baseColors[b+2]}}
 a.needsUpdate=true;if(!groundGeo.getAttribute('color'))groundGeo.setAttribute('color',new T.BufferAttribute(colors,3));else groundGeo.attributes.color.needsUpdate=true;groundGeo.computeVertexNormals()}
 paintGround(null)
-const detailSize=288,detailGeo=new T.PlaneGeometry(detailSize,detailSize,detailSize/2,detailSize/2);detailGeo.rotateX(-Math.PI/2);
+const detailSize=240,detailGeo=new T.PlaneGeometry(detailSize,detailSize,detailSize/2,detailSize/2);detailGeo.rotateX(-Math.PI/2);
 const detailTex=groundTex.clone();detailTex.repeat.set(37,37);const detailMat=new T.MeshStandardMaterial({vertexColors:true,map:detailTex,roughness:1});const detailGround=new T.Mesh(detailGeo,detailMat);detailGround.receiveShadow=true;scene.add(detailGround);let detailKey='',detailBounds={value:new T.Vector4(-1000,-1000,-999,-999)},detailColors=new Float32Array(detailGeo.attributes.position.count*3),craterTiles=new Set();
 groundMat.onBeforeCompile=shader=>{shader.uniforms.detailBounds=detailBounds;shader.vertexShader='varying vec2 groundXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ngroundXZ=position.xz;');shader.fragmentShader='uniform vec4 detailBounds; varying vec2 groundXZ;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(groundXZ.x>detailBounds.x && groundXZ.y>detailBounds.y && groundXZ.x<detailBounds.z && groundXZ.y<detailBounds.w)discard;')};
 function detailTerrain(p,s){let x0=Math.round(p.x/24)*24,z0=Math.round(p.z/24)*24,key=[x0,z0,s.rules.snow,groundKey].join('|');if(key===detailKey)return;detailKey=key;detailGround.position.set(x0,0,z0);detailBounds.value.set(x0-detailSize/2,z0-detailSize/2,x0+detailSize/2,z0+detailSize/2);let a=detailGeo.attributes.position,c=new T.Color();
@@ -52,8 +53,8 @@ for(let m of [buildings,roofs,trees]){scene.add(m);m.frustumCulled=false;m.castS
 const roofGeo=new T.BufferGeometry();roofGeo.setAttribute('position',new T.Float32BufferAttribute([-1,0,-1,1,0,-1,0,1,-1,-1,0,1,0,1,1,1,0,1,-1,0,-1,0,1,-1,0,1,1,-1,0,-1,0,1,1,-1,0,1,1,0,-1,1,0,1,0,1,1,1,0,-1,0,1,1,0,1,-1],3));roofGeo.computeVertexNormals();const gables=new T.InstancedMesh(roofGeo,new T.MeshStandardMaterial({color:0x777d80,roughness:.9,side:T.DoubleSide}),1600);scene.add(gables);gables.frustumCulled=false;gables.castShadow=true;gables.receiveShadow=true
 const o=new T.Object3D()
 function add(m,x,y,z,w,h,d,color){if(m.count>=m.instanceMatrix.count)return;o.position.set(x,y,z);o.scale.set(w,h,d);o.updateMatrix();if(color)m.setColorAt(m.count,new T.Color(color));m.setMatrixAt(m.count++,o.matrix)}
-let previousBroken,region='',cubes=[],people={},parts=[],last=-1
-let glass=new T.MeshBasicMaterial({color:0x00faff,transparent:true,opacity:.68}),edge=new T.EdgesGeometry(box),line=new T.LineBasicMaterial({color:0xffffff})
+let previousBroken,region='',cubes=[],people={},parts=[],last=-1,seenFx=new Map()
+let glass=new T.MeshBasicMaterial({color:0x68e5ff,transparent:true,opacity:.42,depthWrite:false}),edge=new T.EdgesGeometry(box),line=new T.LineBasicMaterial({color:0xffffff})
 let groundKey='',groundSnow=null,rubbleMat=new T.MeshLambertMaterial({color:0x8e99a7}),rubble=new T.InstancedMesh(box,rubbleMat,4000);scene.add(rubble);rubble.frustumCulled=false
 const trunk=new T.InstancedMesh(new T.CylinderGeometry(.20,.37,1,9),new T.MeshLambertMaterial({color:0x756252}),5000);scene.add(trunk);trunk.frustumCulled=false;trunk.castShadow=true;trunk.receiveShadow=true
 const caveGroup=group(scene),caveBlocks=[],caveMat=new T.MeshLambertMaterial({color:0x6e7881}),caveFloor=new T.MeshLambertMaterial({color:0x535e68});
@@ -72,41 +73,81 @@ const panelGeo=chippedPanel();
 const panelMat=new T.MeshStandardMaterial({color:0xffffff,roughness:.92,map:roofTex}),soilColors=[0x73513b,0x553e2c,0x8c694b,0x624b37],concreteColors=[0xaaa59c,0xc2beb3,0x7c858b,0x9e9c8e];
 const debrisMeshes=[new T.InstancedMesh(debrisGeo,rockMat,2496),new T.InstancedMesh(box,woodMat,2496),new T.InstancedMesh(debrisGeo,earthMat,2496),new T.InstancedMesh(panelGeo,panelMat,2496)];
 for(const m of debrisMeshes){scene.add(m);m.frustumCulled=false;m.castShadow=true;m.receiveShadow=true;m.count=0;m.instanceMatrix.setUsage(T.DynamicDrawUsage)}
-const rubbleDrawPose=new Map(),sections=new Map(),rubbleDummy=new T.Object3D();
-function structureVisual(d,s){
- let {source,from,to}=d.structure,count=to-from,detail=count<=9,wallCount=count*(detail?GRID*4:4),slabCount=count*(detail?GRID*GRID:1);
- let root=new T.Group(),wall=new T.InstancedMesh(box,facade,wallCount),slab=new T.InstancedMesh(box,panelMat,slabCount);
- for(let m of [wall,slab]){m.count=0;m.castShadow=true;m.receiveShadow=true;m.frustumCulled=false;root.add(m)}
- let [i,j]=source.split(',').map(Number),color=[0xd3d0c8,0xdac0a4,0xb8c3c7,0xe3ded5][Math.floor(hash(i,j,4)*4)],st=d.sx/GRID;
- for(let f=from;f<to;f++){
-  let y=(f-from)*3-d.sy/2;
-  if(!detail){for(let side of [-1,1]){add(wall,side*(d.sx/2-.22),y+1.5,0,.44,3,d.sz,color);add(wall,0,y+1.5,side*(d.sz/2-.22),d.sx,3,.44,color)}add(slab,0,y+2.94,0,d.sx,.12,d.sz,0xc6c3b9);continue}
-  for(let a=0;a<GRID;a++)for(let b=0;b<GRID;b++){
-   let x=-d.sx/2+(a+.5)*st,z=-d.sz/2+(b+.5)*st;
-   if((a===0||a===GRID-1)&&!s.broken[source+':wallX,'+a+','+b+','+f])add(wall,(a===0?-1:1)*(d.sx/2-.22),y+1.5,z,.44,3,st,color);
-   if((b===0||b===GRID-1)&&!s.broken[source+':wallZ,'+a+','+b+','+f])add(wall,x,y+1.5,(b===0?-1:1)*(d.sz/2-.22),st,3,.44,color);
-   if(!s.broken[source+':slab,'+a+','+b+','+f])add(slab,x,y+2.94,z,st,.12,st,0xc6c3b9);
-  }
+const rubbleDrawPose=new Map(),sections=new Map(),chips=new Map(),rubbleDummy=new T.Object3D();
+// Render the surviving material polygons with the same geometry used by
+// collision. Each contour has an actual fracture face and material thickness.
+const fractureWall=new T.MeshStandardMaterial({map:windows,roughness:.9,side:T.DoubleSide});
+const fractureFloor=new T.MeshStandardMaterial({map:roofTex,roughness:.96,side:T.DoubleSide});
+const fractureEdge=new T.MeshStandardMaterial({color:0x95918a,roughness:1,side:T.DoubleSide});
+function cutsBuilder(){return {walls:{pos:[],uv:[]},floors:{pos:[],uv:[]},edges:{pos:[],uv:[]}}}
+function cutGeometry(builder,part,polys,offset){
+ const f=frame(part),list=part.kind==='slab'?builder.floors:builder.walls,edge=builder.edges;
+ const tri=(buf,a,b,c,side)=>{for(let p of [a,b,c]){const xyz=f.xyz(p[0],p[1],p[2]);buf.pos.push(xyz[0]-offset[0],xyz[1]-offset[1],xyz[2]-offset[2]);buf.uv.push(p[0]/f.w+.5,p[1]/f.h+.5)}};
+ const point=(p,n)=>[p[0],p[1],n];
+ for(let p of polys){
+  for(let n of [-f.t*.5,f.t*.5])for(let j=1;j<p.length-1;j++)tri(list,point(p[0],n),point(p[j],n),point(p[j+1],n));
+  for(let j=0;j<p.length;j++){let a=p[j],b=p[(j+1)%p.length],n=f.t*.5;tri(edge,point(a,-n),point(b,-n),point(b,n));tri(edge,point(a,-n),point(b,n),point(a,n))}
  }
+}
+function finishCuts(root,builder){
+ for(let [data,mat] of [[builder.walls,fractureWall],[builder.floors,fractureFloor],[builder.edges,fractureEdge]]){
+  if(!data.pos.length)continue;let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(data.pos,3));g.setAttribute('uv',new T.Float32BufferAttribute(data.uv,2));g.computeVertexNormals();
+  let m=new T.Mesh(g,mat);m.userData.cutGeometry=true;m.receiveShadow=true;m.castShadow=true;root.add(m)
+ }
+}
+function emitStorey(wall,slab,b,f,s,color,offset,builder,falling=false){
+ let st=b.w*2/GRID,y=b.base+f*3,dx=b.x-offset[0],dy=y-offset[1],dz=b.z-offset[2];
+ const isGone=part=>falling?!!s.broken[part.key]:brokenPiece(s,b,part.ix,part.iz,f,part.kind);
+ const panel=(kind,ix,iz)=>piece(b,b.x-b.w+(ix+.5)*st,b.z-b.w+(iz+.5)*st,y+1.5,kind);
+ function emit(part){if(isGone(part))return;let poly=s.cuts?.[part.key];if(poly){cutGeometry(builder,part,poly,offset);return}let x=part.px-offset[0],h=part.py-offset[1],z=part.pz-offset[2];
+  if(part.kind==='wallX')add(wall,x,h,z,.44,3,st,color);
+  else if(part.kind==='wallZ')add(wall,x,h,z,st,3,.44,color);
+  else add(slab,x,h,z,st,.16,st,0xd9e2ef)
+ }
+ for(let side of [0,GRID-1])for(let kind of ['wallX','wallZ']){
+  let parts=Array.from({length:GRID},(_,k)=>panel(kind,kind==='wallX'?side:k,kind==='wallX'?k:side)),door=f===0&&kind==='wallZ'?(side===0?2:GRID-3):-1;
+  if(door<0&&parts.every(p=>!isGone(p)&&!s.cuts?.[p.key])){
+   let a=side===0?-1:1;if(kind==='wallX')add(wall,dx+a*(b.w-.22),dy+1.5,dz,.44,3,b.w*2,color);else add(wall,dx,dy+1.5,dz+a*(b.w-.22),b.w*2,3,.44,color);
+  }else for(let k=0;k<GRID;k++)if(k!==door)emit(parts[k]);
+ }
+ let damaged=false;for(let k=0;k<GRID&&!damaged;k++)for(let j=0;j<GRID;j++){let key=b.id+':slab,'+k+','+j+','+f;if(s.broken[key]||s.cuts?.[key]||s.broken[b.id+':'+k+','+j+','+f]){damaged=true;break}}
+ if(!damaged)add(slab,dx,dy+2.94,dz,b.w*2,.16,b.w*2,0xd9e2ef);
+ else for(let k=0;k<GRID;k++)for(let j=0;j<GRID;j++)emit(panel('slab',k,j));
+}
+function structureVisual(d,s){
+ let {source,from,to}=d.structure,count=to-from;
+ let root=new T.Group(),wall=new T.InstancedMesh(box,facade,count*GRID*4),slab=new T.InstancedMesh(box,panelMat,count*GRID*GRID);
+ for(let m of [wall,slab]){m.count=0;m.castShadow=true;m.receiveShadow=true;m.frustumCulled=false;root.add(m)}
+ let [i,j]=source.split(',').map(Number),b=building(i,j),color=[0xd3d0c8,0xdac0a4,0xb8c3c7,0xe3ded5][Math.floor(hash(i,j,4)*4)],builder=cutsBuilder(),offset=[b.x,b.base+(from+to)*1.5,b.z];
+ for(let f=from;f<to;f++)emitStorey(wall,slab,b,f,s,color,offset,builder,true);
+ finishCuts(root,builder);
  for(let m of [wall,slab]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
  scene.add(root);return root;
 }
+function exactChip(d){
+ let data=[],poly=d.outline,trans=(p,n)=>d.axis===0?[n,p[1],p[0]]:d.axis===2?[p[0],p[1],n]:[p[0],n,p[1]],tri=(a,b,c)=>data.push(...a,...b,...c);
+ for(let n of [-.5,.5])for(let i=1;i<poly.length-1;i++)tri(trans(poly[0],n),trans(poly[i],n),trans(poly[i+1],n));
+ for(let i=0;i<poly.length;i++){let a=poly[i],b=poly[(i+1)%poly.length];tri(trans(a,-.5),trans(b,-.5),trans(b,.5));tri(trans(a,-.5),trans(b,.5),trans(a,.5))}
+ let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(data,3));g.computeVertexNormals();let m=new T.Mesh(g,fractureEdge);m.receiveShadow=true;m.castShadow=!mobile;scene.add(m);return m
+}
 function drawRubble(s,p,dt){
  for(let m of debrisMeshes)m.count=0;
- let present=new Set(),sectionIds=new Set(),a=1-Math.exp(-dt*22);
+ let present=new Set(),sectionIds=new Set(),chipIds=new Set(),a=1-Math.exp(-dt*22);
  for(const d of s.debris||[]){
   if(d.removed)continue;const distance=Math.hypot(d.x-p.x,d.z-p.z);if(distance>(d.structure?1400:260))continue;
   present.add(d.id);let r=rubbleDrawPose.get(d.id);
   if(!r){r={x:d.x,y:d.y,z:d.z,rx:d.rx||0,rz:d.rz||0};rubbleDrawPose.set(d.id,r)}
   for(let k of ['x','y','z','rx','rz'])r[k]+=( (d[k]||0)-r[k])*a;
-  if(d.structure){sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
+  if(d.structure){if(s.openWorld&&s.collapsed?.[d.structure.source]===undefined)continue;sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
+  if(d.outline?.length>=3&&distance<55&&chipIds.size<(mobile?18:40)){chipIds.add(d.id);let m=chips.get(d.id);if(!m){m=exactChip(d);chips.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);m.scale.set(d.sx,d.sy,d.sz);continue}
   let m=debrisMeshes[d.wood?1:d.kind===2?2:d.size>1.4?3:0];
   if(m.count>=m.instanceMatrix.count)continue;
   rubbleDummy.position.set(r.x,r.y,r.z);rubbleDummy.rotation.set(r.rx,0,r.rz);rubbleDummy.scale.set(d.sx||d.size,d.sy||d.size,d.sz||d.size);rubbleDummy.updateMatrix();
   m.setMatrixAt(m.count,rubbleDummy.matrix);
   let colors=d.kind===2?soilColors:concreteColors;let col=d.wood?0x966c44:colors[Math.floor(hash(d.id,43)*colors.length)];m.setColorAt(m.count,new T.Color(col));m.count++;
  }
- for(let [k,v] of sections)if(!sectionIds.has(k)){scene.remove(v);v.traverse(o=>{if(o.isInstancedMesh)o.dispose()});sections.delete(k)}
+ for(let [k,v] of sections)if(!sectionIds.has(k)){scene.remove(v);v.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.userData.cutGeometry)o.geometry.dispose()});sections.delete(k)}
+ for(let [k,m] of chips)if(!chipIds.has(k)){scene.remove(m);m.geometry.dispose();chips.delete(k)}
  for(let k of rubbleDrawPose.keys())if(!present.has(k))rubbleDrawPose.delete(k);
  for(let m of debrisMeshes){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
 }
@@ -135,34 +176,31 @@ function cutRoad(b,s){
  let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals();
  let m=new T.Mesh(geo,roadMat);m.receiveShadow=true;scene.add(m);cutRoads.set(b.id,{stamp,mesh:m})
 }
-let lastTown=0,lastCell='';
-function town(p,s){let i=Math.round(p.x/48),j=Math.round(p.z/48),key=[i,j,Math.floor(p.y/15),Object.keys(s.broken).length,s.revision||0,Object.keys(s.craters||{}).length,s.rules.snow].join('/')
-let gk=JSON.stringify(s.craters||{})+'/'+JSON.stringify(s.mounds||{})+'/'+s.rules.snow;if(gk!==groundKey){groundKey=gk;if(groundSnow!==s.rules.snow){groundSnow=s.rules.snow;paintGround({...s,craters:{}})}craterTiles.clear();for(let [k,v] of Object.entries({...s.craters,...s.mounds})){if(v<.05)continue;let [x,z]=k.split(',').map(n=>+n*(s.craterStep||24));for(let dx of [-4,4])for(let dz of [-4,4])craterTiles.add(Math.floor((x+dx)/48)+','+Math.floor((z+dz)/48))}}if(renderer?.isWebGLRenderer)detailTerrain(p,s)
-let cell=i+','+j+','+Math.floor(p.y/15);if(region!==key&&(cell!==lastCell||performance.now()-lastTown>125)){region=key;lastCell=cell;lastTown=performance.now();for(let [id,m] of cutRoads){let [x,z]=id.split(',').map(Number);if(!craterTiles.has(id)||Math.hypot(x-i,z-j)>15){scene.remove(m.mesh);m.mesh.geometry.dispose();cutRoads.delete(id)}}buildings.count=roofs.count=trees.count=trunk.count=roads.count=rubble.count=gables.count=0
-let damaged=new Set(Object.keys(s.broken).map(k=>k.split(':')[0]));
-let radius=innerWidth<1100?11:16;for(let x=i-radius;x<=i+radius;x++)for(let z=j-radius;z<=j+radius;z++){let b=building(x,z),base=b.base,biome=zone(b.x,b.z),d=Math.hypot(b.x-p.x,b.z-p.z)
+let lastTown=0,lastCell='',staticCuts=new T.Group(),terrainRef=null,terrainMoundsRef=null,terrainSnow=null;scene.add(staticCuts);
+const mobile=matchMedia('(pointer:coarse)').matches||Math.min(innerWidth,innerHeight)<600;
+function town(p,s){let i=Math.round(p.x/48),j=Math.round(p.z/48),key=[i,j,Math.floor(p.y/15),Object.keys(s.broken).length,s.staticRevision??s.revision??0,Object.keys(s.craters||{}).length,s.rules.snow].join('/')
+if(terrainRef!==s.craters||terrainMoundsRef!==s.mounds||terrainSnow!==s.rules.snow){terrainRef=s.craters;terrainMoundsRef=s.mounds;terrainSnow=s.rules.snow;let gk=JSON.stringify(s.craters||{})+'/'+JSON.stringify(s.mounds||{})+'/'+s.rules.snow;if(gk!==groundKey){groundKey=gk;if(groundSnow!==s.rules.snow){groundSnow=s.rules.snow;paintGround({...s,craters:{}})}craterTiles.clear();for(let [k,v] of Object.entries({...s.craters,...s.mounds})){if(v<.05)continue;let [x,z]=k.split(',').map(n=>+n*(s.craterStep||24));for(let dx of [-4,4])for(let dz of [-4,4])craterTiles.add(Math.floor((x+dx)/48)+','+Math.floor((z+dz)/48))}}}if(renderer?.isWebGLRenderer)detailTerrain(p,s)
+let cell=i+','+j+','+Math.floor(p.y/15);if(region!==key&&(cell!==lastCell||performance.now()-lastTown>350)){region=key;lastCell=cell;lastTown=performance.now();for(let [id,m] of cutRoads){let [x,z]=id.split(',').map(Number);if(!craterTiles.has(id)||Math.hypot(x-i,z-j)>15){scene.remove(m.mesh);m.mesh.geometry.dispose();cutRoads.delete(id)}}buildings.count=roofs.count=trees.count=trunk.count=roads.count=rubble.count=gables.count=0
+for(let m of staticCuts.children.slice()){staticCuts.remove(m);m.geometry.dispose()}let builder=cutsBuilder();let damaged=new Set([...Object.keys(s.broken),...Object.keys(s.cuts||{})].map(k=>k.split(':')[0]));
+let radius=mobile?9:13;for(let x=i-radius;x<=i+radius;x++)for(let z=j-radius;z<=j+radius;z++){let b=building(x,z),base=b.base,biome=zone(b.x,b.z),d=Math.hypot(b.x-p.x,b.z-p.z)
 if(biome==='city'&&Math.abs(base)<.01){if(craterTiles.has(b.id))cutRoad(b,s);else add(roads,b.x,-.04,b.z,48,.06,48)}
-if(!b.h){for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x42614b)}continue}
+if(!b.h){if(d>(mobile?280:450))continue;for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x42614b)}continue}
 let color=[0xd3d0c8,0xdac0a4,0xb8c3c7,0xe3ded5][Math.floor(hash(x,z,4)*4)],floors=Math.ceil(b.h/3),step=b.w*2/GRID,collapse=s.collapsed?.[b.id]??floors,top=Math.min(floors,collapse)
 if(s.broken[b.id])continue
 // detailed exterior, door and floor slabs within 110 m; distant structures are merged.
-if(d<105||damaged.has(b.id)&&d<290){
-let low=Math.max(0,Math.floor((p.y-base)/3)-6),high=Math.min(top,Math.floor((p.y-base)/3)+14)
+if(d<92||damaged.has(b.id)&&d<230){
+let low=Math.max(0,Math.floor((p.y-base)/3)-5),high=Math.min(top,Math.floor((p.y-base)/3)+12);
 if(damaged.has(b.id)){low=0;high=top}
 if(low>0)add(buildings,b.x,base+3*low/2,b.z,b.w*2,3*low,b.w*2,color)
-for(let f=low;f<high;f++)for(let ix=0;ix<GRID;ix++)for(let iz=0;iz<GRID;iz++){
-let tx=b.x-b.w+(ix+.5)*step,tz=b.z-b.w+(iz+.5)*step,y=base+f*3
-let edge=ix===0||ix===GRID-1||iz===0||iz===GRID-1,door=f===0&&((iz===0&&ix===2)||(iz===GRID-1&&ix===GRID-3))
-if(edge){if((ix===0||ix===GRID-1)&&!brokenPiece(s,b,ix,iz,f,'wallX'))add(buildings,b.x+(ix===0?-1:1)*(b.w-.22),y+1.5,tz,.44,3,step,color);if((iz===0||iz===GRID-1)&&!door&&!brokenPiece(s,b,ix,iz,f,'wallZ'))add(buildings,tx,y+1.5,b.z+(iz===0?-1:1)*(b.w-.22),step,3,.44,color)}
-if(!brokenPiece(s,b,ix,iz,f,'slab'))add(roofs,tx,y+2.94,tz,step,.12,step,0xd9e2ef)}
+for(let f=low;f<high;f++)emitStorey(buildings,roofs,b,f,s,color,[0,0,0],builder,false);
 if(high<top)add(buildings,b.x,base+3*(high+top)/2,b.z,b.w*2,3*(top-high),b.w*2,color)
 }else if(top>0)add(buildings,b.x,base+top*1.5,b.z,b.w*2,top*3,b.w*2,color)
-if(top>0){if(!(d<105||damaged.has(b.id)&&d<290))add(roofs,b.x,base+top*3+.08,b.z,b.w*2+.4,.18,b.w*2+.4);if(b.kind==='house'&&top===floors&&!damaged.has(b.id))add(gables,b.x,base+top*3,b.z,b.w+.4,2.6,b.w+.4,s.rules.snow?0xe6ebef:0x6e7071)}
+if(top>0){if(!(d<92||damaged.has(b.id)&&d<230))add(roofs,b.x,base+top*3+.08,b.z,b.w*2+.4,.18,b.w*2+.4);if(b.kind==='house'&&top===floors&&!damaged.has(b.id))add(gables,b.x,base+top*3,b.z,b.w+.4,2.6,b.w+.4,s.rules.snow?0xe6ebef:0x6e7071)}
 
 }
-for(let m of [buildings,roofs,trees,trunk,roads,rubble,gables]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
-let n=0;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++){let c=cube(i+a,j+b),v=cubes[n++];if(!v){v=mesh(scene,glass,0,0,0,1,1,1);v.add(new T.LineSegments(edge,line));mesh(v,0x00badb,0,0,0,.52,.52,.52);cubes.push(v)}v.userData=c;v.position.set(c.x,c.y,c.z)}}
-for(let v of cubes){v.visible=!s.openWorld&&!s.taken[v.userData.id];v.rotation.set(.35,s.time,.36);v.position.y=terrain(v.userData.x,v.userData.z,s)+1.15+.19*Math.sin(s.time*2)}}
+finishCuts(staticCuts,builder);for(let m of [buildings,roofs,trees,trunk,roads,rubble,gables]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
+let n=0;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++){let c=cube(i+a,j+b),v=cubes[n++];if(!v){v=mesh(scene,glass,0,0,0,1.2,1.2,1.2);v.add(new T.LineSegments(edge,line));mesh(v,0x00badb,0,0,0,.52,.52,.52);cubes.push(v)}v.userData=c;v.position.set(c.x,c.y,c.z)}}
+for(let v of cubes){v.visible=!s.taken[v.userData.id]&&Math.hypot(v.userData.x-p.x,v.userData.z-p.z)<110;v.rotation.set(.35,s.time,.36);v.position.y=terrain(v.userData.x,v.userData.z,s)+1.15+.19*Math.sin(s.time*2)}}
 function avatar(a){let root=group(scene),g=group(root),n=()=>group(g),arms=[n(),n()],legs=[n(),n()],elbows=[n(),n()],knees=[n(),n()],tail=n(),mouth=n(),eyes=[n(),n()];return {root,g,arms,legs,elbows,knees,tail,mouth,eyes,key:JSON.stringify(a)}}
 function weaponVisual(a,q,s){const guns=['拳銃','連射銃','散弾銃'];if(!a.weaponVisual){let root=group(a.root);root.position.set(.34,1.23,.27);let body=mesh(root,0x363b40,0,.03,.08,.10,.11,.30),grip=mesh(root,0x2e3235,0,-.08,-.01,.08,.18,.085);grip.rotation.x=-.16;let barrel=mesh(root,0x43474a,0,.03,.29,.06,.06,.2);let flash=mesh(root,0xffe6ab,0,.03,.43,.13,.13,.24,ball);a.weaponVisual={root,body,barrel,flash}}
 let g=a.weaponVisual,long=q.weapon!=='拳銃',show=guns.includes(q.weapon)&&q.weaponUntil>s.time;g.root.visible=show;g.body.visible=g.barrel.visible=show;g.root.children.forEach(m=>m.visible=show);if(!show)return;g.root.position.set(.34,1.15+(q.look.height||1)*.08,.27);g.root.rotation.x=(q.pitch||0);g.body.scale.z=long?.43:.25;g.barrel.position.z=long?.40:.25;g.barrel.scale.z=long?.27:.12;g.flash.position.z=long?.55:.34;g.flash.visible=guns.includes(q.act)&&q.anim>.30}
@@ -172,10 +210,10 @@ const cameraMotion=new CameraMotion()
 const snowGeo=new T.BufferGeometry(),snowPositions=new Float32Array(600*3);for(let i=0;i<snowPositions.length;i++)snowPositions[i]=Math.random()*36-18;snowGeo.setAttribute('position',new T.BufferAttribute(snowPositions,3));let snowCloud=new T.Points(snowGeo,new T.PointsMaterial({color:0xffffff,size:.09,transparent:true,opacity:.85}));scene.add(snowCloud)
 
 export function draw(s,id,yaw,pitch,edit,dt,firstPerson=false,cameraDistance=5.1,title=false,shakeEnabled=true){
-if(!renderer){let canvas=document.querySelector('#view');if(!canvas.getContext('webgl2',{antialias:true}))throw Error('WebGL2対応のブラウザが必要です');renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,2.2,Math.sqrt(1800000/Math.max(1,canvas.clientWidth*canvas.clientHeight))));if(renderer.isWebGLRenderer){renderer.shadowMap.enabled=true;sun.shadow.mapSize.set(1536,1536);renderer.shadowMap.type=T.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15}}
+if(!renderer){let canvas=document.querySelector('#view');if(!canvas.getContext('webgl2',{antialias:true}))throw Error('WebGL2対応のブラウザが必要です');renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.1:1.7,Math.sqrt(1150000/Math.max(1,canvas.clientWidth*canvas.clientHeight))));if(renderer.isWebGLRenderer){renderer.shadowMap.enabled=true;sun.shadow.mapSize.set(mobile?768:1536,mobile?768:1536);renderer.shadowMap.type=T.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15}}
 const vw=renderer.domElement.clientWidth||innerWidth,vh=renderer.domElement.clientHeight||innerHeight;if(cam.userData.size!==vw+'x'+vh){renderer.setSize(vw,vh,false);cam.aspect=vw/vh;cam.updateProjectionMatrix();cam.userData.size=vw+'x'+vh}
 let p=title?{x:0,y:4,z:-12}:s.players[id]||{x:0,y:0,z:0};town(p,s);objects(s,p,dt);caveGroup.visible=p.y< -440;snowCloud.visible=!!s.rules.snow;snowCloud.position.set(p.x,p.y+8,p.z);if(snowCloud.visible){for(let k=1;k<snowPositions.length;k+=3){snowPositions[k]-=dt*2;if(snowPositions[k]<-18)snowPositions[k]+=36}snowGeo.attributes.position.needsUpdate=true}
-sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xb7c7d0);scene.fog.color.copy(sky);hemi.intensity=p.y< -450?.9:s.rules.night?.6:1.25;scene.fog.density=p.y< -450?.0035:.00075;sun.intensity=p.y< -450?.5:s.rules.night?.25:2.5;sun.position.set(p.x-65,p.y+95,p.z+50);sun.target.position.set(p.x,p.y,p.z);if(renderer.isWebGLRenderer&&(!cam.userData.shadowTime||performance.now()-cam.userData.shadowTime>140)){renderer.shadowMap.needsUpdate=true;cam.userData.shadowTime=performance.now()}
+sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xb7c7d0);scene.fog.color.copy(sky);hemi.intensity=p.y< -450?.9:s.rules.night?.6:1.25;scene.fog.density=p.y< -450?.0035:.00075;sun.intensity=p.y< -450?.5:s.rules.night?.25:2.5;sun.position.set(p.x-65,p.y+95,p.z+50);sun.target.position.set(p.x,p.y,p.z);if(renderer.isWebGLRenderer&&(!cam.userData.shadowTime||performance.now()-cam.userData.shadowTime>(mobile?420:180))){renderer.shadowMap.needsUpdate=true;cam.userData.shadowTime=performance.now()}
 const realFP=!!(firstPerson&&!edit&&!title&&p.id&&!p.dead);
 if(!edit&&!title){let location=new T.Vector3(p.x,p.y,p.z);if(!camPose||camPose.distanceTo(location)>18)camPose=location;else camPose.lerp(location,1-Math.exp(-dt*18))}
 for(let k in people)if(!s.players[k]||people[k].key!==JSON.stringify(s.players[k].look)){people[k].label?.remove();scene.remove(people[k].root);delete people[k]}
@@ -199,9 +237,9 @@ let fp=realFP&&shakeEnabled;
 let motion=cameraMotion.update(p,s.fx,dt,fp?floorAt(s,p.x,p.z,p.y):0,s.time,fp);
 if(fp){cam.translateX(motion.x);cam.translateY(motion.y);cam.rotateX(motion.pitch);cam.rotateY(motion.yaw);cam.rotateZ(motion.roll)}
 const effectColors={引力:0x3199ff,斥力:0xff4b3b,合成弾:0xbb6bff,衝撃波:0xffe6ad,時間停止:0xd7e6ff,重力波:0x9369fa,障壁:0x72d6ff,念動力:0x7c8dff,回復:0x73ff98,修復:0x73ff98,飛行:0x69e7ff,瞬間移動:0x98eaff,超強打:0xffc554,星弾:0xffd46a,扇状弾幕:0x5de6e1,螺旋弾幕:0xf18ae9,直線光線:0x81caff,追尾弾:0x99ffe8,円環弾幕:0xfec8ff,星雨:0xffd46a,氷結:0x9bdcff,時空斬撃:0xb2a2fc,転位:0x85e4ff,浮遊結界:0x71d4ff,稲妻:0xffeb8c,'赤の爆発':0xff5140,'紫の爆発':0xc181ff}
-if(last>s.time+1)last=-1;for(let e of s.fx){if(e.t<last||dist(e,p)>520)continue;let rubble=e.type==='崩壊'||e.type==='建物崩落'||e.type==='木の倒壊',color=effectColors[e.type]??(rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47)
+if(last>s.time+1){last=-1;seenFx.clear()}for(let e of s.fx){let key=e.id??[e.t,e.type,e.x,e.y,e.z].join(':');if(seenFx.has(key)||e.t<s.time-1.1||dist(e,p)>520)continue;seenFx.set(key,e.t);let rubble=e.type==='崩壊'||e.type==='建物崩落'||e.type==='木の倒壊',color=effectColors[e.type]??(rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47)
 if(effectColors[e.type]&&!['合成弾','引力','斥力'].includes(e.type)){let mat=new T.MeshBasicMaterial({color,transparent:true,opacity:.82,depthWrite:false,side:T.DoubleSide}),ring=new T.Mesh(new T.TorusGeometry(1,.038,7,40),mat);scene.add(ring);ring.position.set(e.x,e.y+1,e.z);ring.rotation.x=-Math.PI/2;let range={衝撃波:30,引力:25,斥力:12,重力波:35,合成弾:14,時間停止:30,念動力:25,氷結:28,円環弾幕:6,'赤の爆発':12,'紫の爆発':14}[e.type]||4;parts.push({v:ring,t:.65,max:.65,range,ring:true})
 if(['障壁','赤の爆発','紫の爆発'].includes(e.type)){let orb=new T.Mesh(new T.SphereGeometry(1,18,12),new T.MeshBasicMaterial({color,transparent:true,opacity:.36,depthWrite:false}));scene.add(orb);orb.position.set(e.x+Math.sin(e.yaw)*2,e.y+1.3,e.z-Math.cos(e.yaw)*2);parts.push({v:orb,t:.65,max:.65,range:e.type==='障壁'?2:e.type==='赤の爆発'?12:14,ring:true,orb:true,dx:e.type==='合成弾'?Math.sin(e.yaw)*250:0,dz:e.type==='合成弾'?-Math.cos(e.yaw)*250:0})}}
-for(let i=0;i<(rubble?8:e.type==='着弾'?2:5)&&parts.length<220;i++){let n=rubble?.035+Math.random()*.12:.07,v=mesh(scene,color,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*7-3.5,y:Math.random()*5,z:Math.random()*7-3.5})}}
-last=title?-1:s.time+.00001;parts=parts.filter(a=>{a.t-=dt;if(a.ring){let f=1-a.t/a.max;a.v.scale.setScalar(.3+a.range*(a.orb?.6:1)*f);a.v.material.opacity=(1-f)*.8;if(a.orb){a.v.position.x+=(a.dx||0)*dt;a.v.position.z+=(a.dz||0)*dt}if(a.t<=0){scene.remove(a.v);a.v.geometry.dispose();a.v.material.dispose();return false}return true}a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
+for(let i=0;i<(rubble?2:e.type==='着弾'?2:5)&&parts.length<90;i++){let n=rubble?.035+Math.random()*.12:.07,v=mesh(scene,color,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*7-3.5,y:Math.random()*5,z:Math.random()*7-3.5})}}
+for(let [key,time] of seenFx)if(time<s.time-2)seenFx.delete(key);last=title?-1:s.time+.00001;parts=parts.filter(a=>{a.t-=dt;if(a.ring){let f=1-a.t/a.max;a.v.scale.setScalar(.3+a.range*(a.orb?.6:1)*f);a.v.material.opacity=(1-f)*.8;if(a.orb){a.v.position.x+=(a.dx||0)*dt;a.v.position.z+=(a.dz||0)*dt}if(a.t<=0){scene.remove(a.v);a.v.geometry.dispose();a.v.material.dispose();return false}return true}a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
 if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-100%);font-size:14px;background:#10223dcc;padding:3px 8px;border-radius:4px';document.getElementById('gameStage').append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z< -1)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';node.textContent=q.look.name+'  '+q.hp+' HP'}}

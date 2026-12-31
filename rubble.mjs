@@ -87,7 +87,7 @@ function contact(a,b,nx,ny,nz,overlap,point,onImpact){
   const vx=a.vx-(b?.vx||0),vy=a.vy-(b?.vy||0),vz=a.vz-(b?.vz||0);
   const speed=vx*nx+vy*ny+vz*nz,impact=Math.max(0,-speed);
   if(b?.sleep&&impact>.85)wake(b);
-  const ia=inv(a),ib=b&&!b.sleep?inv(b):0,fa=ia/(ia+ib),fb=1-fa,push=Math.min(b?.structure||a.structure?1.0:b?.size>.9?.45:b?.size? .25:Infinity,Math.max(0,overlap-.002));
+  const ia=inv(a),ib=b&&!b.sleep?inv(b):0,fa=ia/(ia+ib),fb=1-fa,push=b?Math.min(b.structure||a.structure?1.0:b.size>.9?.45:.25,Math.max(0,overlap-.002)):Math.max(0,overlap-.002);
   a.x+=nx*push*fa;a.y+=ny*push*fa;a.z+=nz*push*fa;
   if(ib){b.x-=nx*push*fb;b.y-=ny*push*fb;b.z-=nz*push*fb}
   if(ny>.55)a.support=true;if(b&&ny<-.55)b.support=true;if(speed>=0)return;
@@ -146,7 +146,7 @@ function orientedContact(a,b){
 }
 function pair(s,a,b,onImpact,cheap){
   if(a===b||a.removed||b.removed||(!b.sleep&&b.id<=a.id))return;
-  if(a.structure&&b.structure&&a.structure.source===b.structure.source&&Math.abs(a.vy-b.vy)<2.0)return;
+  if(a.structure&&b.structure&&a.structure.source===b.structure.source&&s.time-Math.max(a.bornAt||0,b.bornAt||0)<.32)return;
   const A=a._extent||extents(a),B=b._extent||extents(b),dx=a.x-b.x,dy=a.y-b.y,dz=a.z-b.z;
   const x=A[0]+B[0]-Math.abs(dx),y=A[1]+B[1]-Math.abs(dy),z=A[2]+B[2]-Math.abs(dz);
   if(x<=0||y<=0||z<=0)return;
@@ -171,7 +171,7 @@ const rubbleClocks=new WeakMap();
 export function stepRubble(s,dt,floor,wall,onImpact,onWall){
   const active=s.debris.reduce((n,d)=>n+(!d.sleep&&!d.removed),0);
   let acc=(rubbleClocks.get(s)||0)+dt;
-  if(active>380&&acc<(active>1000?.095:.064)){rubbleClocks.set(s,acc);return}
+  if(active>150&&acc<(active>300?.095:.064)){rubbleClocks.set(s,acc);return}
   dt=acc;rubbleClocks.set(s,0);
   const n=active>120?1:Math.min(2,Math.max(1,Math.ceil(dt*60))),t=dt/n;
   for(let sub=0;sub<n;sub++){
@@ -186,14 +186,14 @@ export function stepRubble(s,dt,floor,wall,onImpact,onWall){
     for(const a of s.debris){if(a.sleep||a.removed)continue;
       if(!a._extent)continue;
       const candidates=nearby3(s,index,a);
-      for(const b of candidates)pair(s,a,b,onImpact,active>450);
+      for(const b of candidates)pair(s,a,b,onImpact,active>125);
     }
     for(const a of s.debris){if(a.sleep||a.removed)continue;
-      if(active>300&&a.size<1.2&&s.time-(a.bornAt||0)>2&&Math.hypot(a.vx,a.vy,a.vz)<1.0&&a.y<floor(s,a.x,a.z,a.y+.15)+(a._extent||extents(a))[1]+.18){a.sleep=1;a.vx=a.vy=a.vz=a.spinX=a.spinZ=0;continue}
+      if(active>100&&a.size<1.5&&s.time-(a.bornAt||0)>1.3&&Math.hypot(a.vx,a.vy,a.vz)<1.0&&a.y<floor(s,a.x,a.z,a.y+.15)+(a._extent||extents(a))[1]+.18){a.sleep=1;a.vx=a.vy=a.vz=a.spinX=a.spinZ=0;continue}
       if(a.support){
         const tallTree=a.wood&&a.kind===1&&a.sy>3&&a.sy>Math.max(a.sx,a.sz)*2.5&&Math.abs(Math.cos(a.rx)*Math.cos(a.rz))>.38;
         if(tallTree){let h=Math.hypot(a.spinX,a.spinZ)||.001;a.spinX+=a.spinX/h*(.6+s.rules.gravity/a.sy)*t;a.spinZ+=a.spinZ/h*(.6+s.rules.gravity/a.sy)*t;a.quiet=0;continue}
-        if(a.structure&&s.time-(a.bornAt||0)>1.2){onImpact?.(a,null,3.1,{x:a.x,y:a.y-extents(a)[1],z:a.z});if(a.removed)continue}
+        if(a.structure&&s.time-(a.bornAt||0)>1.7&&!a.supportFractured){a.supportFractured=true;onImpact?.(a,null,3.5,{x:a.x,y:a.y-extents(a)[1],z:a.z});if(a.removed)continue}
         const damp=Math.exp(-t*7);a.spinX=(a.spinX||0)*damp;a.spinZ=(a.spinZ||0)*damp;
         if(Math.hypot(a.vx,a.vy,a.vz)<.58&&Math.abs(a.spinX)+Math.abs(a.spinZ)<1.0){a.quiet=(a.quiet||0)+t;if(a.quiet>.36){a.sleep=1;a.vx=a.vy=a.vz=a.spinX=a.spinZ=0}continue}}
       a.quiet=0;
