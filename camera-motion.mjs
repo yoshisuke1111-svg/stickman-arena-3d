@@ -6,7 +6,7 @@ const attackKick={'殴る':.19,'蹴る':.31,'投げ':.36,'超強打':.72,'突進
 const ZERO=Object.freeze({x:0,y:0,pitch:0,yaw:0,roll:0});
 export class CameraMotion {
   constructor(){this.reset()}
-  reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.clock=0;this.seen=new Map()}
+  reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.side=0;this.clock=0;this.seen=new Map()}
   update(p,fx,dt,ground,worldTime,enabled){
     const valid=p?.id&&!p.dead&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
     if(!enabled||!valid){this.reset();return ZERO}
@@ -14,7 +14,7 @@ export class CameraMotion {
     const v=Math.hypot(p.vx||0,p.vz||0);
     const grounded=!p.fly&&!p.grabbedBy&&p.y<=ground+.14&&Math.abs(p.vy||0)<1.4;
     const snapshot={x:p.x,y:p.y,z:p.z,hp:p.hp,vy:p.vy||0,grounded,act:p.act,anim:p.anim||0,time:worldTime};
-    const key=e=>[e.t,e.type,e.x,e.y,e.z].join(':');
+    const key=e=>e.id??[e.t,e.type,e.x,e.y,e.z].join(':');
     // Clear state on respawn, teleport, connection change or viewing-mode switch.
     if(this.id!==p.id||!this.prev||worldTime<this.prev.time||Math.hypot(p.x-this.prev.x,p.y-this.prev.y,p.z-this.prev.z)>18){
       this.reset();this.id=p.id;this.prev=snapshot;
@@ -29,7 +29,7 @@ export class CameraMotion {
     this.amp+=(locomotion-this.amp)*(1-Math.exp(-dt*13));
     this.phase=(this.phase+Math.min(10,v)*dt*2.75)%(Math.PI*2);
     if(!last.grounded&&grounded&&last.vy<-1.3)impulse=Math.max(impulse,clamp(-last.vy*.065,.14,.85));
-    if(last.hp>p.hp)impulse=Math.max(impulse,clamp(.24+(last.hp-p.hp)*.025,.24,1));
+    if(last.hp>p.hp){impulse=Math.max(impulse,clamp(.24+(last.hp-p.hp)*.025,.24,1));if(p.hitDir)this.side=clamp(p.hitDir.x*Math.cos(p.yaw||0)+p.hitDir.z*Math.sin(p.yaw||0),-1,1)}
     if(p.anim>.03&&(p.act!==last.act||p.anim>last.anim+.075))impulse=Math.max(impulse,attackKick[p.act]||.045);
     for(const e of fx||[]){
       if(!Number.isFinite(e.t)||e.t<worldTime-1.25)continue;
@@ -40,15 +40,15 @@ export class CameraMotion {
       if(d<range)impulse=Math.max(impulse,a*(1-d/range)**2);
     }
     for(const [k,t] of this.seen)if(t<worldTime-2)this.seen.delete(k);
-    this.trauma=Math.min(1,this.trauma*Math.exp(-dt*6.5)+impulse);
+    this.trauma=Math.min(1,this.trauma*Math.exp(-dt*6.5)+impulse);this.side*=Math.exp(-dt*7);
     const j=this.trauma**1.35,t=this.clock,a=this.amp,f=this.phase;
     this.prev=snapshot;
     return {
-      x:Math.sin(f)*a*.036+(Math.sin(t*47)+.35*Math.sin(t*81))*j*.046,
+      x:Math.sin(f)*a*.036+this.side*.065+(Math.sin(t*47)+.35*Math.sin(t*81))*j*.046,
       y:-Math.cos(2*f)*a*.046+(Math.cos(t*41)+.34*Math.cos(t*73))*j*.058,
       pitch:(Math.sin(2*f)*a*.50+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.3)*deg,
       yaw:(Math.sin(f)*a*.26+(Math.cos(t*35)+.34*Math.sin(t*89))*j*2.8)*deg,
-      roll:(Math.sin(f)*a*.8+(Math.sin(t*44)+.32*Math.cos(t*83))*j*2.6)*deg
+      roll:(Math.sin(f)*a*.8+this.side*3.2+(Math.sin(t*44)+.32*Math.cos(t*83))*j*2.6)*deg
     };
   }
 }

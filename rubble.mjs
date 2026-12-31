@@ -2,7 +2,7 @@
 // ground contact, mass-weighted impulses, friction, and supported sleep.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const size=(d)=>[d.sx||d.size,d.sy||d.size,d.sz||d.size];
-const density=d=>d.wood?620:d.kind===2?1500:d.structure?280:2250;
+const density=d=>d.wood?620:d.kind===2?1500:d.structure?280:d.kind===4?2500:2250;
 const mass=d=>Math.max(.1,density(d)*(d.sx||d.size)*(d.sy||d.size)*(d.sz||d.size)*.72);
 const inv=d=>1/mass(d);
 const wake=d=>{d.sleep=0;d.quiet=0};
@@ -83,16 +83,16 @@ export function rubbleFloor(s,x,z,y){
   let h=-Infinity;for(const d of nearby(s,x,z)){if(d.removed||d.size<.4||Math.abs(d.vy)>3)continue;const r=verticalRange(d,x,z);if(r&&r[1]<=y+.12&&r[1]>h)h=r[1]}return h;
 }
 function contact(a,b,nx,ny,nz,overlap,point,onImpact){
-  if(a.removed||b?.removed)return;
-  const vx=a.vx-(b?.vx||0),vy=a.vy-(b?.vy||0),vz=a.vz-(b?.vz||0);
+  if(a.removed||a.frozen||b?.removed)return;
+  const vx=a.vx-(b?.frozen?0:b?.vx||0),vy=a.vy-(b?.frozen?0:b?.vy||0),vz=a.vz-(b?.frozen?0:b?.vz||0);
   const speed=vx*nx+vy*ny+vz*nz,impact=Math.max(0,-speed);
-  if(b?.sleep&&impact>.85)wake(b);
-  const ia=inv(a),ib=b&&!b.sleep?inv(b):0,fa=ia/(ia+ib),fb=1-fa,push=b?Math.min(b.structure||a.structure?1.0:b.size>.9?.45:.25,Math.max(0,overlap-.002)):Math.max(0,overlap-.002);
+  if(b?.sleep&&!b.frozen&&impact>.85)wake(b);
+  const ia=inv(a),ib=b&&!b.sleep&&!b.frozen?inv(b):0,fa=ia/(ia+ib),fb=1-fa,push=b?Math.min(b.structure||a.structure?1.0:b.size>.9?.45:.25,Math.max(0,overlap-.002)):Math.max(0,overlap-.002);
   a.x+=nx*push*fa;a.y+=ny*push*fa;a.z+=nz*push*fa;
   if(ib){b.x-=nx*push*fb;b.y-=ny*push*fb;b.z-=nz*push*fb}
   if(ny>.55)a.support=true;if(b&&ny<-.55)b.support=true;if(speed>=0)return;
-  const e=a.wood?.16:a.kind===2?.035:.09,j=impact*(1+(impact>.8?e:0));
-  const tx=vx-nx*speed,ty=vy-ny*speed,tz=vz-nz*speed,mu=a.wood?.48:a.kind===2?.86:.66;
+  const e=a.wood?.20:a.kind===4?.29:a.kind===2?.035:.09,j=impact*(1+(impact>.8?e:0));
+  const tx=vx-nx*speed,ty=vy-ny*speed,tz=vz-nz*speed,mu=a.wood?.48:a.kind===4?.28:a.kind===2?.86:.66;
   const f=Math.min(1,j*mu/Math.max(.00001,Math.hypot(tx,ty,tz)));
   const ix=j*nx-tx*f,iy=j*ny-ty*f,iz=j*nz-tz*f;
   a.vx+=ix*fa;a.vy+=iy*fa;a.vz+=iz*fa;if(ib){b.vx-=ix*fb;b.vy-=iy*fb;b.vz-=iz*fb}
@@ -145,7 +145,7 @@ function orientedContact(a,b){
  return normal?{normal,overlap:min}:null;
 }
 function pair(s,a,b,onImpact,cheap){
-  if(a===b||a.removed||b.removed||(!b.sleep&&b.id<=a.id))return;
+  if(a===b||a.removed||b.removed||(!b.sleep&&!b.frozen&&b.id<=a.id))return;
   if(a.structure&&b.structure&&a.structure.source===b.structure.source&&s.time-Math.max(a.bornAt||0,b.bornAt||0)<.32)return;
   const A=a._extent||extents(a),B=b._extent||extents(b),dx=a.x-b.x,dy=a.y-b.y,dz=a.z-b.z;
   const x=A[0]+B[0]-Math.abs(dx),y=A[1]+B[1]-Math.abs(dy),z=A[2]+B[2]-Math.abs(dz);
@@ -153,7 +153,7 @@ function pair(s,a,b,onImpact,cheap){
   // A whole falling floor section cannot be held in the air by a handful
   // of lightweight fragments. Scatter/crush the smaller rubble instead.
   const tall=a.structure&&!b.structure?a:b.structure&&!a.structure?b:null,small=tall===a?b:a;
-  if(tall&&small.size<tall.size*.38){
+  if(tall&&!tall.frozen&&!small.frozen&&small.size<tall.size*.38){
     if(tall.vy<-.3||Math.abs(tall.spinX)+Math.abs(tall.spinZ)>.15){
       wake(small);let px=small.x-tall.x,pz=small.z-tall.z,L=Math.hypot(px,pz)||1;
       small.vx+=px/L*.40;small.vz+=pz/L*.40;
@@ -169,13 +169,13 @@ function pair(s,a,b,onImpact,cheap){
 }
 const rubbleClocks=new WeakMap();
 export function stepRubble(s,dt,floor,wall,onImpact,onWall){
-  const active=s.debris.reduce((n,d)=>n+(!d.sleep&&!d.removed),0);
+  const active=s.debris.reduce((n,d)=>n+(!d.sleep&&!d.removed&&!d.frozen),0);
   let acc=(rubbleClocks.get(s)||0)+dt;
   if(active>150&&acc<(active>300?.095:.064)){rubbleClocks.set(s,acc);return}
   dt=acc;rubbleClocks.set(s,0);
   const n=active>120?1:Math.min(2,Math.max(1,Math.ceil(dt*60))),t=dt/n;
   for(let sub=0;sub<n;sub++){
-    for(const a of s.debris.slice()){if(a.removed||a.sleep)continue;a.support=false;
+    for(const a of s.debris.slice()){if(a.removed||a.sleep||a.frozen)continue;a.support=false;
       const old={x:a.x,y:a.y,z:a.z,rx:a.rx,rz:a.rz};
       a.vy=clamp(a.vy-s.rules.gravity*t,-90,90);
       a.x=clamp(a.x+a.vx*t,-4999,4999);a.z=clamp(a.z+a.vz*t,-4999,4999);a.y=clamp(a.y+a.vy*t,-500,5000);
@@ -183,12 +183,12 @@ export function stepRubble(s,dt,floor,wall,onImpact,onWall){
       groundContact(s,a,old,floor,wall,onImpact,onWall);
     }
     const index=rebuildRubbleIndex(s);
-    for(const a of s.debris){if(a.sleep||a.removed)continue;
+    for(const a of s.debris){if(a.sleep||a.removed||a.frozen)continue;
       if(!a._extent)continue;
       const candidates=nearby3(s,index,a);
       for(const b of candidates)pair(s,a,b,onImpact,active>125);
     }
-    for(const a of s.debris){if(a.sleep||a.removed)continue;
+    for(const a of s.debris){if(a.sleep||a.removed||a.frozen)continue;
       if(active>100&&a.size<1.5&&s.time-(a.bornAt||0)>1.3&&Math.hypot(a.vx,a.vy,a.vz)<1.0&&a.y<floor(s,a.x,a.z,a.y+.15)+(a._extent||extents(a))[1]+.18){a.sleep=1;a.vx=a.vy=a.vz=a.spinX=a.spinZ=0;continue}
       if(a.support){
         const tallTree=a.wood&&a.kind===1&&a.sy>3&&a.sy>Math.max(a.sx,a.sz)*2.5&&Math.abs(Math.cos(a.rx)*Math.cos(a.rz))>.38;

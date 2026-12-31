@@ -7,9 +7,9 @@ let A=await sock('QA-A'),B=await sock('QA-B');
 try{
  await sleep(500);assert(A.state.players[B.id]&&B.state.players[A.id]);assert(A.state.players[A.id].look.preset===11);
  let old=A.state.players[A.id].x;for(let i=0;i<15;i++){A.w.send(JSON.stringify({u:{x:1,yaw:0,z:0}}));await sleep(50)};assert(A.state.players[A.id].x>old+1);assert(Math.abs(A.state.players[A.id].x-B.state.players[A.id].x)<.7);
- A.w.send(JSON.stringify({u:{x:0,z:0,yaw:0},equip:{power:'円環弾幕',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'円環弾幕'}));await sleep(250);assert(A.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));assert(B.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));
+ A.w.send(JSON.stringify({u:{x:0,z:0,yaw:0},equip:{power:'円環弾幕',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'円環弾幕'}));await sleep(200);assert(!A.state.shots.some(x=>x.type==='円環弾幕'));A.w.send(JSON.stringify({admin:{power:'円環弾幕',ids:[A.id]}}));await sleep(150);A.w.send(JSON.stringify({castStart:'円環弾幕'}));A.w.send(JSON.stringify({attack:'円環弾幕'}));await sleep(250);assert(A.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));assert(B.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));
  console.log('PASS two WS clients shared world, model selection, movement, projectiles');
- await sleep(1000);A.w.send(JSON.stringify({equip:{power:'衝撃波',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'衝撃波'}));await sleep(1600);
+ await sleep(1000);A.w.send(JSON.stringify({admin:{power:'衝撃波',ids:[A.id]}}));await sleep(150);A.w.send(JSON.stringify({attack:'衝撃波'}));await sleep(1600);
  assert(Object.keys(A.state.craters||{}).length&&Object.keys(B.state.mounds||{}).length);
  assert(A.fragments.size>5&&B.fragments.size>5);assert([...A.fragments.keys()].some(id=>B.fragments.has(id)));
  console.log('PASS two WS clients share crater, soil, rubble update deltas');

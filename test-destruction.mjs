@@ -1,4 +1,4 @@
-import {initial,building,breakAt,GRID,tick,crater,terrain,fractureRubble,player,spawn,attack,powers,piece,block,cube} from './sim.mjs';
+import {initial,building,breakAt,GRID,tick,crater,terrain,fractureRubble,player,spawn,attack,startCast,powers,piece,block,cube} from './sim.mjs';
 import {rebuildRubbleIndex,rubbleAt} from './rubble.mjs';
 import assert from 'node:assert/strict';
 function state(){let s=initial();s.openWorld=true;s.craterStep=2;return s}
@@ -13,12 +13,17 @@ assert(s.debris.length>30&&s.debris.length<250);assert(s.debris.every(d=>[d.x,d.
 let d=s.debris.find(d=>d.size>1.6&&d.sleep)||s.debris.find(d=>d.size>1.6);assert(d);let oldId=d.id;assert(fractureRubble(s,d,20));assert(d.removed);assert(s.debris.some(k=>k.id!==oldId&&k.bornAt===s.time));console.log('PASS impact fracture and repeated fracture of landed fragments');
 let saved=s.debris.find(d=>d.sleep&&!d.removed)?.id;for(let i=0;i<150;i++)tick(s,{},1/30);assert(s.debris.some(d=>d.id===saved));console.log('PASS settled fragment retained');
 let land=state();crater(land,0,0,1,3);assert(land.debris.every(d=>d.kind===2));assert(land.debris.length>=8);assert(Object.keys(land.mounds).length>0);assert(terrain(0,0,land)<-2);console.log('PASS crater, soil particles, raised earth rim');
-let target=state();let p=player('a',{name:'QA'});spawn(p,0,0,target);p.weapon='拳銃';p.equipped='合成弾';p.yaw=0;p.pitch=0;target.players.a=p;
+let target=state();let p=player('a',{name:'QA'});spawn(p,0,0,target);p.weapon='拳銃';p.bag['合成弾']=1;p.yaw=0;p.pitch=0;target.players.a=p;
 let body={id:999,x:0,y:1.15,z:-3,size:2,sx:1.2,sy:2,sz:.6,vx:0,vy:0,vz:0,rx:0,rz:0,spinX:0,spinZ:0,sleep:1,kind:0,wood:false,bornAt:-2};target.debris.push(body);rebuildRubbleIndex(target);
 assert(rubbleAt(target,0,1.15,-3)===body);attack(target,p,'合成弾');for(let i=0;i<12;i++)tick(target,{},1/30);assert(!target.debris.some(d=>d.id===999));console.log('PASS projectile hits and fractures existing debris');
 let w=state(),c=cube(0,0);p=player('p',{name:'QA'});spawn(p,c.x,c.z,w);w.players.p=p;tick(w,{p:{}},1/30);assert(w.taken[c.id]);let a=Object.keys(p.bag)[0];assert.equal(p.bag[a],w.rules.uses);attack(w,p,a);assert.equal(p.bag[a],w.rules.uses-1);console.log('PASS ability cube in online world and inventory consumption');
 w=state();p=player('p',{name:'QA'});spawn(p,0,0,w);w.players.p=p;for(let i=0;i<30;i++)tick(w,{p:{x:1}},1/30);assert(p.x>7);p.x=p.y=p.z=p.vx=p.vy=p.vz=0;let max=0;for(let i=0;i<60;i++){tick(w,{p:{jump:i<3}},1/30);max=Math.max(max,p.y)}assert(max>3.2);p.cool=10;p.freeze=3;tick(w,{p:{}},.033,2.5);assert.equal(p.cool,7.5);assert.equal(p.freeze,.5);console.log('PASS movement, 3.6m jump and wall-clock cooldowns');
-for(let a of powers){let w=state();let p=player('a',{name:'A'}),q=player('b',{name:'B'});spawn(p,0,0,w);spawn(q,0,-7,w);w.players={a:p,b:q};p.equipped=a;p.yaw=0;p.pitch=0;attack(w,p,a);for(let i=0;i<120;i++)tick(w,{a:{},b:{}},1/30);assert(Number.isFinite(p.x)&&Number.isFinite(q.hp));}
+for(let a of powers){let w=state();let p=player('a',{name:'A'}),q=player('b',{name:'B'});spawn(p,0,0,w);spawn(q,0,-7,w);w.players={a:p,b:q};p.bag[a]=1;p.yaw=0;p.pitch=0;attack(w,p,a);for(let i=0;i<120;i++)tick(w,{a:{},b:{}},1/30);assert(Number.isFinite(p.x)&&Number.isFinite(q.hp));}
 console.log('PASS all 26 abilities simulation');
 // The capacity limit may delay collapse, but must never remove the top.
 w=state();for(let i=0;i<599;i++)w.debris.push({id:10000+i,x:4500,y:0,z:4500,size:.5,sx:.5,sy:.5,sz:.5,rx:0,rz:0,sleep:1,vx:0,vy:0,vz:0});destroyBase(w,b);for(let i=0;i<6;i++)tick(w,{},1/30);assert.equal(w.collapsed[b.id],undefined);assert(w.collapseQueue.length===1);console.log('PASS upper structure stays intact if allocation fails');
+
+// Special powers are granted only by earned inventory, with server-timed charging.
+w=state();p=player('p',{name:'QA'});spawn(p,0,0,w);w.players.p=p;p.equipped='引力';assert.equal(p.weapon,'拳銃');assert.equal(attack(w,p,'引力'),false);assert.equal(startCast(w,p,'引力'),false);assert.equal(w.fields.length,0);
+p.bag['引力']=2;startCast(w,p,'引力');for(let i=0;i<40;i++)tick(w,{p:{}},1/30);attack(w,p,'引力');assert.equal(p.bag['引力'],1);assert(p.lastCharge>.95&&w.fields[0].power>1.4);console.log('PASS no free special powers, authoritative charge amplification');
+let ts=state(),caster=player('a',{name:'A'}),victim=player('b',{name:'B'});spawn(caster,0,0,ts);spawn(victim,0,-5,ts);ts.players={a:caster,b:victim};caster.bag['時間停止']=1;let falling={id:1000,x:2,y:8,z:-2,size:.5,sx:.5,sy:.5,sz:.5,vx:1,vy:-5,vz:0,rx:0,rz:0,spinX:.4,spinZ:.2,sleep:0,kind:0};ts.debris.push(falling);victim.weapon='拳銃';victim.yaw=0;attack(ts,victim,'拳銃');let shot=ts.shots[0],sx=shot.z,sy=falling.y;attack(ts,caster,'時間停止');for(let i=0;i<45;i++)tick(ts,{b:{x:1}},1/30);assert.equal(falling.y,sy);assert.equal(shot.z,sx);assert(victim.freeze>0);for(let i=0;i<60;i++)tick(ts,{},1/30);assert(falling.y<sy);assert(shot.z!==sx);console.log('PASS time-stop field freezes debris and projectile, then restores movement');
