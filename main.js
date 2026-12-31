@@ -1,15 +1,14 @@
 import {MAX_MODEL,inspectModel} from './model-format.mjs'
-import {setModelFetcher,parseModel,dropModel,presetNames} from './imported-avatar.js'
-import {hairNames,clothesNames,faceNames,lowerNames,shoes,accessories} from './avatar.js'
+import {setModelFetcher,parseModel,dropModel,presetNames,preloadPreset} from './imported-avatar.js'
 import {createVoice} from './voice.js'
 import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,weapons,terrain,zone} from './sim.mjs'
 import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
-let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.32,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
+let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.03,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=false,cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
 let modelData=null,modelName='',modelShared='',uploadBusy=false;
-let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:[0,1,3][Math.floor(Math.random()*3)],...JSON.parse(localStorage.getItem('winter.look')||'{}')}
-delete look.model;save();
+let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:1,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
+delete look.model;look.preset=Math.max(0,Math.min(presetNames.length-1,Math.round(Number(look.preset)||0)));save();preloadPreset(look.preset);
 const relayBase=()=>window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com';setModelFetcher(async key=>{let r=await fetch(relayBase()+'/api/avatar/'+code+'/'+key,{headers:{Authorization:'Bearer '+resumeKey}});if(!r.ok)throw Error('取得失敗');return r.arrayBuffer()});
 function msg(x){clearTimeout(timer);$('msg').textContent=x;timer=setTimeout(()=>$('msg').textContent='',2800)}
 function modal(t,html){$('title').textContent=t;$('body').innerHTML=html;$('err').textContent='';if(!panel.open)panel.showModal()}
@@ -19,14 +18,16 @@ async function shareModel(){if(!modelData||!online||!resumeKey||uploadBusy||mode
 function customize(){editing=true;$('home').hidden=true;panel.className='avatar'
 const select=(k,l,options)=>'<label>'+l+'<select id="'+k+'">'+options.map((v,j)=>'<option value="'+j+'">'+v+'</option>').join('')+'</select></label>'
 const field=(k,l,min,max,step)=>'<label>'+l+'<input id="'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+look[k]+'"></label>'
-modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+select('preset','キャラクター',presetNames)+field('height','身長',.75,1.25,.01)+'<div class=row><button id="pickModel">GLB / VRMを読み込む</button><button id="removeModel">既存モデルに戻す</button><input id="modelFile" type="file" accept=".glb,.vrm" hidden></div><small id="modelInfo">'+esc(modelName||'VRoid Studio CC0 サンプル（pixiv Inc.）')+'</small><p><small><a style="color:#bde3ff" href="https://vroid.pixiv.help/hc/ja/articles/4402614652569" target="_blank" rel="noopener">利用条件</a> ・ <a style="color:#bde3ff" href="https://github.com/madjin/vrm-samples" target="_blank" rel="noopener">モデル配布元</a></small></p><button class="main" id="done">決定</button>')
+modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+select('preset','キャラクター',presetNames)+field('height','身長',.75,1.25,.01)+'<div class=row><button id="pickModel">GLB / VRMを読み込む</button><button id="removeModel">既存モデルに戻す</button><input id="modelFile" type="file" accept=".glb,.vrm" hidden></div><small id="modelInfo">'+esc(modelName||'VRoid Studio サンプル（pixiv Inc.）')+'</small><p><small><a style="color:#bde3ff" href="https://vroid.pixiv.help/hc/ja/articles/4402614652569" target="_blank" rel="noopener">利用条件</a> ・ <a style="color:#bde3ff" href="https://github.com/madjin/vrm-samples" target="_blank" rel="noopener">モデル配布元</a></small></p><button class="main" id="done">決定</button>')
 for(let k in look){if(!$(k))continue;$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
 $('preset').onchange=()=>{look.preset=+$('preset').value;modelData=null;modelShared='';modelName='';delete look.model;dropModel('local');if(online&&socket?.readyState===1)socket.send(JSON.stringify({removeModel:true}));save()};on('pickModel',()=>$('modelFile').click());$('modelFile').onchange=async()=>{let f=$('modelFile').files[0];if(!f)return;try{if(f.size>MAX_MODEL)throw Error('1.5MB以内にしてください');let data=await f.arrayBuffer();inspectModel(data);await parseModel('local',data);modelData=data;modelShared='';modelName=f.name;look.model='local';$('modelInfo').textContent=f.name+'（参加すると共有されます）'}catch(e){$('modelInfo').textContent=e.message}}
 on('removeModel',()=>{modelData=null;modelName='';modelShared='';delete look.model;dropModel('local');if(online&&socket?.readyState===1)socket.send(JSON.stringify({removeModel:true}));$('modelInfo').textContent='既存のVRoidモデルに戻しました'});on('done',()=>{if(online&&socket?.readyState===1){socket.send(JSON.stringify({look}));if(modelData)shareModel()}else if(started)s.players[id].look={...look};panel.close()})}
-on('start',()=>{if($('start').disabled)return;leaving=false;resumeAttempts=0;voiceKit.enable().catch(()=>{});try{let r=JSON.parse(sessionStorage.getItem('winter.resume')||'null');resumeKey=r?.code===code?r.token:''}catch{resumeKey=''}$('start').disabled=true;$('start').textContent='接続中…';onlineConnect(!!resumeKey)})
+on('customizeHome',customize);
+on('start',()=>{try{if(screen.orientation?.lock)screen.orientation.lock('landscape').catch(()=>{})}catch{};if($('start').disabled)return;leaving=false;resumeAttempts=0;voiceKit.enable().catch(()=>{});try{let r=JSON.parse(sessionStorage.getItem('winter.resume')||'null');resumeKey=r?.code===code?r.token:''}catch{resumeKey=''}$('start').disabled=true;$('start').textContent='接続中…';onlineConnect(!!resumeKey)})
 function begin(){started=true;resumeAttempts=0;if(panel.open)panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('start').disabled=false;$('start').textContent='スタート';const p=s.players[id];if(p?.equipped)$('powerSelect').value=p.equipped;if(p?.weapon)$('weaponSelect').value=p.weapon}
-on('invite',()=>{let url='https://nenmatsu-2026.onrender.com/';modal('友達を招待','<button id="copy">ゲームのリンクをコピー</button>');on('copy',async()=>{try{await navigator.clipboard.writeText(url);$('copy').textContent='コピー済み'}catch{$('err').textContent=url}})})
-$('powerSelect').innerHTML=powers.map(a=>'<option>'+a+'</option>').join('');
+on('invite',()=>{let url='https://nenmatsu-2026-online.onrender.com/';modal('友達を招待','<button id="copy">ゲームのリンクをコピー</button>');on('copy',async()=>{try{await navigator.clipboard.writeText(url);$('copy').textContent='コピー済み'}catch{$('err').textContent=url}})})
+const powerGroups={'空間・重力':['引力','斥力','合成弾','重力波','念動力','時間停止','瞬間移動','転位','時空斬撃'],'弾幕・光線':['星弾','扇状弾幕','螺旋弾幕','追尾弾','円環弾幕','星雨','直線光線','稲妻'],'近接・補助':['衝撃波','突進','超強打','氷結','飛行','障壁','浮遊結界','回復','修復']};
+$('powerSelect').innerHTML=Object.entries(powerGroups).map(([k,a])=>'<optgroup label="'+k+'">'+a.filter(p=>powers.includes(p)).map(p=>'<option>'+p+'</option>').join('')+'</optgroup>').join('');
 $('weaponSelect').innerHTML=weapons.map(a=>'<option>'+a+'</option>').join('');
 for(let k of ['powerSelect','weaponSelect'])$(k).onchange=()=>{if(socket?.readyState===1)socket.send(JSON.stringify({equip:{power:$('powerSelect').value,weapon:$('weaponSelect').value}}))};
 on('skillFire',()=>hit($('powerSelect').value));$('shoot').onpointerdown=e=>{held=$('weaponSelect').value;hit(held);$('shoot').setPointerCapture(e.pointerId)};$('shoot').onlostpointercapture=()=>held='';$('shoot').onpointercancel=()=>held='';
@@ -41,12 +42,15 @@ function hit(a){if(!started||panel.open)return;if(socket?.readyState===1)socket.
 for(let [b,a] of Object.entries({punch:'殴る',kick:'蹴る',grab:'投げ'})){$(b).onpointerdown=e=>{held=a;hit(a);$(b).setPointerCapture(e.pointerId)};$(b).onlostpointercapture=()=>held=''}
 for(let b of ['guard','jump']){$(b).onpointerdown=e=>{$(b).setPointerCapture(e.pointerId);if(b==='guard')guard=true;else jump=true};$(b).onlostpointercapture=()=>{if(b==='guard')guard=false;else jump=false}}
 on('run',()=>{$('run').classList.toggle('active',fast=!fast)})
-let drag,stick
+let drag,stick;
+function logicalPoint(e){let g=$('gameStage'),r=g.getBoundingClientRect();return matchMedia('(orientation:portrait)').matches?{x:e.clientY-r.top,y:r.right-e.clientX}:{x:e.clientX-r.left,y:e.clientY-r.top}}
+function logicalCenter(el){let r=el.getBoundingClientRect();return logicalPoint({clientX:r.x+r.width/2,clientY:r.y+r.height/2})}
+
 $('stick').onpointerdown=e=>{stick=e.pointerId;$('stick').setPointerCapture(stick);joystick(e)}
-function joystick(e){let r=$('stick').getBoundingClientRect(),x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2,m=Math.max(39,Math.hypot(x,y));sx=x/m;sz=y/m;$('knob').style.transform='translate('+sx*36+'px,'+sz*36+'px)'}
+function joystick(e){let center=logicalCenter($('stick')),p=logicalPoint(e),x=p.x-center.x,y=p.y-center.y,r=$('stick').clientWidth*.36,m=Math.max(r,Math.hypot(x,y));sx=x/m;sz=y/m;$('knob').style.transform='translate('+sx*r+'px,'+sz*r+'px)'}
 $('stick').onpointermove=e=>{if(stick===e.pointerId)joystick(e)};$('stick').onlostpointercapture=()=>{sx=sz=0;stick=null;$('knob').style.transform=''}
-$('view').onpointerdown=e=>{drag=e;$('view').setPointerCapture(e.pointerId);voiceKit.enable().catch(()=>{})}
-$('view').onpointermove=e=>{if(e.pointerId===drag?.pointerId){yaw+=(e.clientX-drag.clientX)*.006;pitch=clamp(pitch+(e.clientY-drag.clientY)*.005,-1.25,1.25);drag=e}}
+$('view').onpointerdown=e=>{drag={...logicalPoint(e),pointerId:e.pointerId};$('view').setPointerCapture(e.pointerId);voiceKit.enable().catch(()=>{})}
+$('view').onpointermove=e=>{if(e.pointerId===drag?.pointerId){let p=logicalPoint(e);yaw+=(p.x-drag.x)*.005;pitch=clamp(pitch+(p.y-drag.y)*.0045,-1.22,1.22);drag={...p,pointerId:e.pointerId}}}
 $('view').onlostpointercapture=()=>drag=null
 window.onkeydown=e=>{if(panel.open||!started)return;keys[e.code]=true;if(!e.repeat){let a=({KeyJ:'殴る',KeyK:'蹴る',KeyL:'投げ',KeyR:$('weaponSelect').value,KeyE:$('powerSelect').value})[e.code]||Object.keys(s.players[id]?.bag||{})[Number(e.key)-1];if(a)hit(a)}}
 window.onkeyup=e=>keys[e.code]=false;window.onblur=()=>{keys={};sx=sz=0;held='';guard=jump=false}
@@ -58,7 +62,7 @@ for(let b of document.querySelectorAll('[data-pose]'))b.onclick=()=>{pose=b.data
 for(let v of document.querySelectorAll('[data-vol]'))v.oninput=()=>volumes[v.dataset.vol]=+v.value
 on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('exit',()=>{if(confirm('退出しますか？')){leaving=true;sessionStorage.removeItem('winter.resume');if(online&&socket?.readyState===1)socket.send(JSON.stringify({leave:true}));setTimeout(()=>location.reload(),160)}});let change=document.createElement('button');change.textContent='着替える';change.onclick=customize;$('body').append(change);let auto=document.createElement('div');auto.innerHTML='<label>ロックオン<select id="lock"><option value="">なし</option>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.look.name)+'</option>').join('')+'</select></label><label>自動追尾<input id="af" type="checkbox"></label><label>自動で向く<input id="aa" type="checkbox"></label><label>自動防御<input id="ag" type="checkbox"></label><label>自動反撃<input id="ac" type="checkbox"></label><label>連続攻撃<input id="co" type="checkbox"></label><label>一人称視点<input id="fp" type="checkbox"></label><label>カメラ距離<input type="range" id="cd" min="3" max="12" step=".5"></label>'; $('body').append(auto);$('lock').value=target;$('lock').onchange=e=>target=e.target.value;for(let [k,v] of [['af',autoFollow],['aa',autoAim],['ag',autoGuard]])$(k).checked=v;$('af').onchange=e=>autoFollow=e.target.checked;$('aa').onchange=e=>autoAim=e.target.checked;$('ag').onchange=e=>autoGuard=e.target.checked;$('ac').checked=autoCounter;$('co').checked=autoCombo;$('fp').checked=firstPerson;$('cd').value=cameraDistance;$('ac').onchange=e=>autoCounter=e.target.checked;$('co').onchange=e=>autoCombo=e.target.checked;$('fp').onchange=e=>firstPerson=e.target.checked;$('cd').oninput=e=>cameraDistance=+e.target.value})
 const labels={gravity:'重力',force:'吹っ飛び倍率',speed:'移動速度',uses:'キューブ使用回数',delay:'再出現までの秒数',respawn:'復活までの秒数',range:'声が届く距離',night:'夜（0か1）',snow:'降雪（0か1）',pvp:'対人戦（0か1）',destruction:'破壊（0か1）',damage:'ダメージ倍率',capacity:'能力の最大種類数'}
-const limits=[[2,100],[.1,3],[2,60],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1],[0,1],[0,1],[0,3],[1,3]]
+const limits=[[2,100],[.1,3],[2,12],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1],[0,1],[0,1],[0,3],[1,3]]
 function valid(r){if(!r||Object.keys(r).length!==Object.keys(labels).length)throw Error();Object.keys(labels).forEach((k,i)=>{let v=r[k];if(!Number.isFinite(v)||v<limits[i][0]||v>limits[i][1]||i>=3&&k!=='damage'&&!Number.isInteger(v))throw Error()});return r}
 function apply(r){valid(r);if(online)admin({rules:r});let h=JSON.parse(localStorage.getItem('winter.hist')||'[]');h.unshift(s.rules);localStorage.setItem('winter.hist',JSON.stringify(h.slice(0,10)));s.rules=r;localStorage.setItem('winter.rules',JSON.stringify(r))}
 try{s.rules=valid({...s.rules,...JSON.parse(localStorage.getItem('winter.rules'))})}catch{}
@@ -74,7 +78,7 @@ on('world',()=>{if(!host)return;let me=s.players[id];targetX=me.x;targetZ=me.z;t
 modal('世界管理','<div id="map"></div><div class=row><button id="zoom">全域／周辺</button><button id="here">自分の位置</button><button id="pit">地下通路</button><button id="city">街の中心</button><button id="lake">湖</button><button id="sky">上空</button></div>'+Object.values(s.players).map(p=>'<label>'+esc(p.look.name)+'<input type=checkbox checked data-p="'+esc(p.id)+'"></label>').join('')+'<div class=row><button id="gather" class="main">選択した人を集合</button><button id="scatter">ランダム復活</button><button id="heal">回復</button></div><div class=row><button id="fix">全体修復</button><button id="save">世界を保存</button><button id="load">復元</button><button id="exportWorld">書き出す</button><button id="importWorld">読み込む</button><input id="worldFile" type="file" accept="application/json,.json" hidden></div>'+Object.entries(labels).map(([k,v],i)=>'<label>'+v+'<input id="r'+k+'" type=number min="'+limits[i][0]+'" max="'+limits[i][1]+'" step="any" value="'+s.rules[k]+'"></label>').join('')+'<button id="update">設定を反映</button><div class=row><select id="grantPower">'+powers.map(a=>'<option>'+a+'</option>').join('')+'</select><button id="givePower">能力を与える</button><button id="clearBag">能力を消す</button></div>')
 map();on('pit',()=>{targetX=-1248;targetZ=-768;targetAltitude=-500;map()});on('city',()=>{targetX=0;targetZ=0;targetAltitude=null;map()});on('lake',()=>{targetX=-1100;targetZ=-1920;targetAltitude=null;map()});on('sky',()=>{targetX=me.x;targetZ=me.z;targetAltitude=4800;map()});on('zoom',()=>{zoom=zoom===10000?240:10000;map()});on('here',()=>{targetX=me.x;targetZ=me.z;targetAltitude=me.y;map()})
 for(let n of ['gather','scatter'])on(n,()=>{if(online){admin({ids:[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p),gather:n==='gather',scatter:n==='scatter',x:targetX,z:targetZ,y:targetAltitude});panel.close();return}let j=0;for(let b of document.querySelectorAll('[data-p]:checked')){let p=s.players[b.dataset.p];if(!p)continue;if(n==='scatter')spawn(p);else{let x=clamp(targetX+2*(j%3-1),-4999,4999),z=clamp(targetZ+2*Math.floor(j/3),-4999,4999);spawn(p,x,z);p.y=targetAltitude??(block(s,x,z)?.h??terrain(x,z,s));j++}}panel.close()})
-on('heal',()=>{let ids=[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p);if(online)admin({recover:true,ids});else for(let k of ids)if(s.players[k])s.players[k].hp=100;panel.close()});on('fix',()=>{if(online)admin({fix:true});s.broken={};s.collapsed={};s.craters={};s.taken={};s.debris=[];s.shots=[];s.fields=[];panel.close()});function worldSnapshot(){return {version:3,craterStep:s.craterStep||24,broken:s.broken,craters:s.craters,debris:s.debris,rules:s.rules}}
+on('heal',()=>{let ids=[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p);if(online)admin({recover:true,ids});else for(let k of ids)if(s.players[k])s.players[k].hp=100;panel.close()});on('fix',()=>{if(online)admin({fix:true});s.broken={};s.collapsed={};s.craters={};s.taken={};s.debris=[];s.shots=[];s.fields=[];panel.close()});function worldSnapshot(){return {version:4,craterStep:s.craterStep||24,broken:s.broken,craters:s.craters,debris:s.debris,rules:s.rules}}
 function restore(r){if(!r||typeof r.broken!=='object'||!r.rules||r.craterStep!==(s.craterStep||24))throw Error();r.rules=valid({...initial().rules,...r.rules});if(online)admin({load:r});else{s.broken=r.broken;s.craters=r.craters||{};s.debris=r.debris||[];s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)}}apply(r.rules);panel.close()}
 on('save',()=>{try{localStorage.setItem('winter.save',JSON.stringify(worldSnapshot()));$('err').textContent='保存しました'}catch{$('err').textContent='保存容量が不足しています。書き出しを使用してください'}})
 on('load',()=>{try{restore(JSON.parse(localStorage.getItem('winter.save')))}catch{$('err').textContent='保存データがありません、または破損しています'}})
@@ -88,14 +92,14 @@ on('update',()=>{try{apply(Object.fromEntries(Object.keys(labels).map(k=>[k,+$('
 setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u}));}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
 if(weapons.includes(held)||keys.KeyR)hit(held||$('weaponSelect').value);else if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
 if(++seq%10===0&&panel.open)map()},1000/30)
-let last=0,bag='',titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;
+let last=0,bag='',titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;titleWorld.openWorld=true;
 function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
-if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;console.error('Title render:',e)}}
-if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance)}catch(e){console.error(e);$('home').hidden=false;msg('3D表示エラー '+e.message);requestAnimationFrame(frame);return}}
+if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;$('start').disabled=true;$('start').textContent='3D表示に対応していません';console.error('Title render:',e)}}
+if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance)}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
 $('status').textContent=Object.keys(s.players).length+'人　'+Math.round(p.hp)+' / 100 HP'
-$('hp').value=p.hp;let cooldown=Math.max(0,(p.skillTimers?.[$('powerSelect').value]||0)-s.time);$('skillFire').textContent=cooldown>0?cooldown.toFixed(1)+'秒':'発動';$('skillFire').disabled=cooldown>0;$('grab').textContent=p.holding?'投げる':'掴む';let c=cube(Math.round(p.x/48),Math.ceil(p.z/48));$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m　'+(s.taken[c.id]?'':'◇ '+Math.round(dist(p,c))+' m')
-if(k!==bag){bag=k;$('lootSkills').innerHTML='';for(let [a,n] of Object.entries(p.bag)){let b=document.createElement('button');b.textContent=a+' ×'+n;b.onclick=()=>hit(a);$('lootSkills').append(b)}}}
+$('hp').value=p.hp;let cooldown=Math.max(0,(p.skillTimers?.[$('powerSelect').value]||0)-s.time);$('skillFire').textContent=cooldown>0?cooldown.toFixed(1)+'秒':'発動';$('skillFire').disabled=cooldown>0;$('grab').textContent=p.holding?'投げる':'掴む';$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m'
+if(k!==bag){bag=k}}
 requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 
@@ -104,10 +108,10 @@ function onlineConnect(resuming=false){
 let base=window.onlineServer?location.host:'nenmatsu-2026-online.onrender.com',proto=location.protocol==='http:'&&window.onlineServer?'ws:':'wss:',baseURL=(proto==='ws:'?'http:':'https:')+'//'+base;
 let finished=false,fall=false,sock,timeout,accepted=false,ended=false;
 function attach(w){socket=sock=w;w.onmessage=e=>{if(w!==sock||ended)return;let d=JSON.parse(e.data)
-if(d.id){accepted=true;id=d.id;s=initial();host=d.host;online=true;resumeKey=d.resume||resumeKey;sessionStorage.setItem('winter.resume',JSON.stringify({code,token:resumeKey}));w.send(JSON.stringify({join:look}));return}
+if(d.id){accepted=true;$('start').textContent='ワールド読み込み中…';id=d.id;s=initial();host=d.host;online=true;resumeKey=d.resume||resumeKey;sessionStorage.setItem('winter.resume',JSON.stringify({code,token:resumeKey}));w.send(JSON.stringify({join:look}));return}
 if(d.voice){voiceKit.receive(d);return}
 if(d.promoted){host=true;$('world').hidden=false;return}
-if(!d.state?.players?.[id])return;let n=d.state;if(n.openWorld){let fragments=n.fragments;delete n.fragments;s={...s,...n,debris:fragments?fragments.map(([id,x,y,z,size,rx,rz,wood])=>({id,x,y,z,size,rx,rz,wood:!!wood})):s.debris}}else s=n;let newest=s.chat?.at(-1);if(newest&&newest.id!==chatLast){chatLast=newest.id;showChat();if(started&&!$('chatLog'))msg(newest.from+'：'+newest.text)}
+if(!d.state?.players?.[id])return;let n=d.state;if(n.openWorld){let fragments=n.fragments;delete n.fragments;s={...s,...n,debris:fragments?fragments.map(([id,x,y,z,size,rx,rz,wood,sx,sy,sz,kind])=>({id,x,y,z,size,rx,rz,wood:!!wood,sx,sy,sz,kind})):s.debris}}else s=n;let newest=s.chat?.at(-1);if(newest&&newest.id!==chatLast){chatLast=newest.id;showChat();if(started&&!$('chatLog'))msg(newest.from+'：'+newest.text)}
 if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(modelData&&!resuming)shareModel()}
 };
 w.onclose=()=>{if(w!==sock||leaving||ended)return;if(!accepted&&!fall){fallback();return}clearTimeout(timeout);ended=true;online=false;stopVoice();started=false;$('hud').hidden=true;$('home').hidden=false;if(panel.open)panel.close();$('start').disabled=true;$('start').textContent='再接続中…';
@@ -116,8 +120,8 @@ if(resumeKey&&(accepted||finished)&&resumeAttempts<5){resumeAttempts++;setTimeou
 if(!accepted&&resumeAttempts<4){resumeAttempts++;setTimeout(()=>onlineConnect(false),1800*resumeAttempts);return}
 $('start').disabled=false;$('start').textContent='スタート';msg('接続できません。少し待ってもう一度スタートしてください。')
 }}
-function fallback(){if(fall||accepted||ended)return;clearTimeout(timeout);fall=true;let old=sock;attach(httpSocket(baseURL,resuming?'resume':'world',code,resumeKey));try{old.close()}catch{};timeout=setTimeout(()=>{if(!finished&&!ended)sock.close()},25000)}
-attach(new WebSocket(proto+'//'+base+'/'+(resuming?'resume':'world')+'/'+code+(resuming?'?token='+encodeURIComponent(resumeKey):'')));timeout=setTimeout(()=>{if(!accepted)fallback();else if(!finished)sock.close()},10000)
+function fallback(){if(fall||accepted||ended)return;clearTimeout(timeout);fall=true;let old=sock;attach(httpSocket(baseURL,resuming?'resume':'world',code,resumeKey));try{old.close()}catch{};timeout=setTimeout(()=>{if(!finished&&!ended)sock.close()},65000)}
+attach(new WebSocket(proto+'//'+base+'/'+(resuming?'resume':'world')+'/'+code+(resuming?'?token='+encodeURIComponent(resumeKey):'')));timeout=setTimeout(()=>{if(!accepted)fallback();else if(!finished)sock.close()},16000)
 }
 function httpSocket(base,type,code,resume){
 let token='',queue=[],busy=false,closed=false,timer=0,controller=new AbortController()
@@ -129,7 +133,7 @@ setTimeout(async()=>{try{let d=await post('/api/connect',{type,code,resume});if(
 return w
 }
 
-const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','index.html']
+const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','index.html']
 async function sourceEditor(){
 modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button><button id="saveCode">履歴に保存</button><button id="exportCode">ファイル保存</button></div><label>保存履歴<select id="codeHistory"></select><button id="restoreCode">復元</button></label><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
 let original='',dir=window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com'
@@ -144,3 +148,4 @@ on('copyCode',async()=>{await navigator.clipboard.writeText($('codeText').value)
 on('verifyCode',async()=>{try{let r=await fetch(dir+'/api/check-source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:$('filePick').value,source:$('codeText').value})}),d=await r.json();$('err').textContent=d.ok?'構文に問題は見つかりませんでした':d.error}catch{$('err').textContent='検証に接続できませんでした'}})
 on('commitCode',()=>window.open('https://github.com/yoshisuke1111-svg/stickman-arena-3d/edit/nenmatsu-2026/'+$('filePick').value,'_blank','noopener'))
 }
+

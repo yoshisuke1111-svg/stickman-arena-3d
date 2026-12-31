@@ -13,9 +13,59 @@ body{background:#18232b;color:#f3f3ed;font-family:system-ui,sans-serif}
 #homeTools{display:none}dialog{background:#20272a;border:1px solid #596468;border-radius:4px;box-shadow:0 8px 32px #0007}dialog button,dialog input,dialog select,dialog textarea{background:#303b3f;border:1px solid #657174;border-radius:3px}dialog .main{background:#e8ece6;color:#182225}#hud button{background:#19252dd9;border-radius:3px}#hud button.active{background:#5e4330}#skills button{background:#243c49eb}#actions #punch{background:#793f37d9}#aim{opacity:.7;font-weight:300}
 @media(orientation:portrait){#home{justify-content:flex-end;padding:0 7vw 15vh;background:linear-gradient(0deg,#0a1219d9,transparent 70%)}#home h1{font-size:8vw}#menu{width:min(300px,85vw)}}
 #skills{flex-direction:column;align-items:flex-end;max-width:65vw;gap:5px}#skills .equip{display:flex;gap:3px;align-items:stretch;pointer-events:auto}#skills select{pointer-events:auto;background:#19252de8;padding:5px;font-size:13px;max-width:180px}#skills button{padding:6px 9px}#lootSkills{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}#hp{height:12px;width:150px}#info{background:#101b22b0;padding:7px 9px;border-radius:3px} @media(max-height:500px){#skills{bottom:106px}#lootSkills button{font-size:11px}#skills select{font-size:12px}}
+/* Landscape-first game layer. iOS browsers do not expose orientation lock,
+ but the entire game canvas and hit targets rotate together when held vertically. */
+#gameStage{position:fixed;inset:0;width:100vw;height:100dvh;overflow:hidden;background:#101a24}
+#gameStage canvas,#gameStage #home,#gameStage #hud{position:absolute}
+#gameStage #msg{position:absolute}
+#hud{inset:0;--edge:clamp(12px,2.2vw,26px);font-size:13px;z-index:2}
+#info{left:var(--edge);top:var(--edge);width:clamp(152px,22vw,232px);padding:10px 13px;border-radius:12px;background:linear-gradient(115deg,#071520d9,#0b192b60);border:1px solid #c7eaff25;gap:5px;box-shadow:0 5px 20px #0003}
+#status{letter-spacing:.035em;font-size:13px;font-weight:750}#pos{font-size:10px;color:#d0dfec}
+#hp{height:6px;width:100%;appearance:none;border:none;background:#263746;border-radius:8px;overflow:hidden}
+#hp::-webkit-progress-bar{background:#263746}#hp::-webkit-progress-value{background:linear-gradient(90deg,#54c4ae,#a9ffdc);border-radius:8px}#hp::-moz-progress-bar{background:#7ff2cb}
+#top{right:var(--edge);top:var(--edge);max-width:65%;gap:6px;align-items:center;flex-wrap:nowrap}
+#hud button,#skills select{background:linear-gradient(145deg,#263849e5,#101b2ede);border:1px solid #daedff49;color:#f3f7ff;box-shadow:0 3px 10px #0003;backdrop-filter:blur(9px);font-size:11px;border-radius:9px;transition:border-color .15s,transform .1s}
+#hud button:hover,#hud button:active{border-color:#a7e7ff;background:#365b77e8}#hud button:active{transform:scale(.94)}#hud button.active{background:#397b88;color:white}
+#top button{padding:8px 12px;min-height:32px;white-space:nowrap}
+#stick{left:calc(var(--edge) + 7px);bottom:calc(var(--edge) + 5px);width:clamp(82px,25vh,122px);height:clamp(82px,25vh,122px);background:radial-gradient(circle,#b6e0ef12,#0d243747);border:1px solid #e3f0ff66;box-shadow:inset 0 0 0 9px #10243634,0 4px 18px #0004}
+#knob{width:44%;height:44%;background:radial-gradient(circle at 35% 25%,#e3faffbe,#66889c60);border:1px solid #f4ffffb0;box-shadow:0 3px 15px #001c2d60}
+#actions{right:var(--edge);bottom:var(--edge);gap:7px;display:grid;grid-template-columns:repeat(3,minmax(48px,1fr))}
+#actions button{height:clamp(36px,12vh,55px);min-width:48px;border-radius:13px;font-size:12px}
+#actions #punch{background:linear-gradient(145deg,#d58e57d9,#653c36e8);border-color:#f7bb835e}
+#skills{right:calc(var(--edge) + 177px);bottom:var(--edge);gap:7px;max-width:38%;align-items:flex-end}
+#skills .equip{gap:4px;align-items:center;padding:4px;background:#0d1a2b88;border-radius:12px;border:1px solid #d4e7ff23}
+#skills select{max-width:142px;min-width:92px;padding:8px 6px;outline:none;text-overflow:ellipsis;font-size:12px}
+#skills button{padding:9px 11px;min-width:54px;font-size:12px}
+#skillFire{background:linear-gradient(145deg,#398eb4,#192b51)!important;border-color:#8cdcff80!important}#shoot{background:linear-gradient(145deg,#66717b,#242a36)!important}
+#lootSkills{display:none}
+#aim{font-size:0;opacity:.83;width:18px;height:18px;border:1px solid #e8f8ff7a;border-radius:50%;filter:drop-shadow(0 1px 2px black)}
+#aim:before,#aim:after{content:"";background:#fff;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}#aim:before{height:1px;width:7px}#aim:after{width:1px;height:7px}
+#gameStage #home{justify-content:center;padding:0 0 0 8%;background:linear-gradient(90deg,#040c19ca,#07132255 55%,transparent 95%)}
+#gameStage #home h1{font:750 clamp(29px,5vw,58px)/1.18 system-ui;letter-spacing:.035em;margin:0 0 24px}
+#menu{width:clamp(170px,28%,300px)}#menu button{border-radius:10px;border:1px solid #d6e7f750;background:#101e32d9;padding:12px 16px;text-align:center;font-size:14px}
+#menu .main{background:linear-gradient(125deg,#e6f9ff,#a3d9ed);color:#152535;font-weight:800}
+#menu button:hover{background:#4f6171;color:white}
+#panel{max-height:90dvh;max-width:94vw;border-radius:16px;background:#111e2eee;border-color:#7097b775}
+#panel button,#panel select,#panel textarea,#panel input{border-radius:8px;background:#24364d;border-color:#6e94b45e}
+#panel .main{background:#a8dce9;color:#142b3a}
+@media (orientation:portrait){
+ #gameStage{width:100dvh;height:100vw;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center}
+ #gameStage #hud{--edge:12px} #gameStage #top{top:var(--edge);right:var(--edge)}
+ #gameStage #stick{width:94px;height:94px}
+ #gameStage #actions button{height:42px}
+ #gameStage #info{width:165px}
+ #gameStage #skills{max-width:40%}
+ #panel{width:min(420px,84dvh);max-width:90dvh;max-height:87vw;transform:rotate(90deg);transform-origin:center}
+ #gameStage #home h1{font-size:36px}
+}
+@media (orientation:landscape) and (max-height:450px){
+ #hud{--edge:9px} #top button{padding:6px 9px} #actions{gap:4px} #actions button{height:39px}
+ #skills{right:calc(var(--edge) + 160px)} #skills select{padding:6px} #skills button{padding:7px 8px}
+}
 </style>
-<canvas id="view"></canvas>
-<section id="home"><h1>年末の暇つぶし</h1><div id="menu"><button id="start" class="main">スタート</button></div></section>
-<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="world">世界管理</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="skills"><div class="equip"><select id="powerSelect" aria-label="能力"></select><button id="skillFire">発動</button></div><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div><div id="lootSkills"></div></div><div id="actions"><button id="run">高速</button><button id="guard">防御</button><button id="jump">跳ぶ</button><button id="grab">掴む</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
-<dialog id="panel"><button id="close">閉じる</button><h2 id="title"></h2><section id="body"></section><div id="err"></div></dialog><div id="msg"></div>
+<script>if(location.hostname==="nenmatsu-2026.onrender.com")location.replace("https://nenmatsu-2026-online.onrender.com/")</script><div id="gameStage"><canvas id="view"></canvas>
+<section id="home"><h1>年末の暇つぶし</h1><div id="menu"><button id="start" class="main">スタート</button><button id="customizeHome">キャラクター</button></div></section>
+<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="world">管理</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="skills"><div class="equip"><select id="powerSelect" aria-label="能力"></select><button id="skillFire">発動</button></div><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div><div id="lootSkills"></div></div><div id="actions"><button id="run">高速</button><button id="guard">防御</button><button id="jump">跳ぶ</button><button id="grab">掴む</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
+<div id="msg"></div></div><dialog id="panel"><button id="close">閉じる</button><h2 id="title"></h2><section id="body"></section><div id="err"></div></dialog>
 <script type=module src="main.js"></script></html>
+
