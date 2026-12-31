@@ -23,7 +23,7 @@ modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(
 for(let k in look){if(!$(k))continue;$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
 on('pickModel',()=>$('modelFile').click());$('modelFile').onchange=async()=>{let f=$('modelFile').files[0];if(!f)return;try{if(f.size>MAX_MODEL)throw Error('1.5MB以内にしてください');let data=await f.arrayBuffer();inspectModel(data);await parseModel('local',data);modelData=data;modelShared='';modelName=f.name;look.model='local';$('modelInfo').textContent=f.name+'（部屋に参加すると共有されます）'}catch(e){$('modelInfo').textContent=e.message}}
 on('removeModel',()=>{modelData=null;modelName='';modelShared='';delete look.model;dropModel('local');if(online&&socket?.readyState===1)socket.send(JSON.stringify({removeModel:true}));$('modelInfo').textContent='標準モデルに戻しました'});on('done',()=>{if(online&&socket?.readyState===1){socket.send(JSON.stringify({look}));if(modelData)shareModel()}else if(started)s.players[id].look={...look};panel.close()})})
-on('devHome',dev);on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出しても他の参加者が世界管理を引き継ぎます。</p>'))
+on('start',()=>{$('start').hidden=true;$('roomMenu').hidden=false});on('back',()=>{$('roomMenu').hidden=true;$('start').hidden=false});on('devHome',dev);on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出しても他の参加者が世界管理を引き継ぎます。</p>'))
 function begin(){started=true;resumeAttempts=0;panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('invite').hidden=!code;$('mic').hidden=$('voice').hidden=$('chat').hidden=!code}
 function add(pid,a){let p=player(pid,a);s.players[pid]=p;if(pid===id)spawn(p,0,0);else{let me=s.players[id];spawn(p,me.x+Math.random()*4-2,me.z-2);if(block(s,p.x,p.z))spawn(p)}}
 on('solo',()=>{host=true;code='';id='solo';add(id,look);add('bot',{...look,name:'練習相手',coat:'#3158aa',hair:'#f9f5ee',style:0});spawn(s.players.bot,0,-1.26);begin();msg('正面の練習相手を殴ってみよう')})
@@ -91,8 +91,9 @@ on('update',()=>{try{apply(Object.fromEntries(Object.keys(labels).map(k=>[k,+$('
 setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u}));}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
 if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
 if(++seq%10===0&&panel.open)map()},1000/30)
-let last=0,bag=''
+let last=0,bag='',titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;
 function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
+if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;console.error('Title render:',e)}}
 if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance)}catch(e){console.error(e);$('home').hidden=false;msg('3D表示エラー '+e.message);requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
 $('status').textContent=(code||'ひとり')+'　'+(code?Object.keys(s.players).length+'人':'練習')+'　'+Math.round(p.hp)+' HP'

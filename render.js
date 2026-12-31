@@ -3,40 +3,53 @@ import {makeAvatar} from './avatar.js'
 import * as T from 'three'
 import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt} from './sim.mjs'
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.05,12000)
-let renderer,sky=new T.Color(0x93c6ec),sun=new T.DirectionalLight(0xffdfba,2.35),hemi=new T.HemisphereLight(0xfff7fa,0x8f91ab,1.8)
-sun.position.set(-100,160,80);scene.add(sun,hemi);scene.background=sky;scene.fog=new T.FogExp2(sky,.00048)
+let renderer,sky=new T.Color(0xb7c7d0),sun=new T.DirectionalLight(0xffe4ce,2.5),hemi=new T.HemisphereLight(0xe0e9f3,0x787067,1.2)
+sun.position.set(-65,95,50);scene.add(sun,hemi,sun.target);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:230});sun.shadow.camera.updateProjectionMatrix();sun.shadow.mapSize.set(1024,1024);sun.shadow.normalBias=.075;sun.shadow.bias=-.00015;scene.background=sky;scene.fog=new T.FogExp2(sky,.00048)
 const box=new T.BoxGeometry(),ball=new T.SphereGeometry(.5,16,12),cone=new T.CylinderGeometry(.31,.51,1,16),mats={}
 function mesh(parent,color,x,y,z,w,h,d,geo=box){let mat=color.isMaterial?color:mats[color]??=new T.MeshLambertMaterial({color});let o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(w,h,d);parent.add(o);return o}
 function group(parent,x=0,y=0,z=0){let g=new T.Group();parent.add(g);g.position.set(x,y,z);return g}
 function texture(draw,n=512){let c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'));let t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4;return t}
 const street=texture(c=>{function rect(col,...a){c.fillStyle=col;c.fillRect(...a)}
-rect('#c2c6c5',0,0,512,512);rect('#8c95a6',0,0,512,80);rect('#8c95a6',0,432,512,80);rect('#8c95a6',0,0,80,512);rect('#8c95a6',432,0,80,512)
-for(let i of [0,454]){rect('#49566b',0,i,512,58);rect('#49566b',i,0,58,512)}
-for(let i=88;i<430;i+=43){rect('#ffe6ab',i,0,21,2);rect('#ffe6ab',0,i,2,21)}
-for(let i=0;i<49;i+=9)for(let j of [65,426])for(let k of [i,504-i]){rect('#eee',j,k,20,5);rect('#eee',k,j,5,20)}
-for(let i=0;i<8000;i++)rect('#18203312',Math.random()*512,Math.random()*512,2,2)})
+rect('#bbb9b0',0,0,512,512);
+// Each tile joins the same 48 m road grid; intersections remain open.
+for(let k of [0,434]){rect('#535b5e',k,0,78,512);rect('#535b5e',0,k,512,78)}
+for(let k of [78,429]){rect('#c7c9c3',k,78,5,356);rect('#c7c9c3',78,k,356,5)}
+for(let y=84;y<434;y+=23)for(let x=84;x<434;x+=23){rect('#8c918d',x,y,22,1);rect('#a8a9a2',x,y,1,22)}
+for(let i=91;i<420;i+=44){rect('#e6dfca',i,0,23,2);rect('#e6dfca',i,510,23,2);rect('#e6dfca',0,i,2,23);rect('#e6dfca',510,i,2,23)}
+for(let i=10;i<72;i+=12)for(let j of [82,415]){rect('#e5e6db',i,j,7,24);rect('#e5e6db',505-i,j,7,24);rect('#e5e6db',j,i,24,7);rect('#e5e6db',j,505-i,24,7)}
+grain(c,512,26)
+for(let i=0;i<8000;i++)rect(i%2?'#161e231a':'#eee9db12',Math.random()*512,Math.random()*512,2,1)})
 street.repeat.set(1,1)
-const groundMat=new T.MeshLambertMaterial({vertexColors:true}),groundGeo=new T.PlaneGeometry(10032,10032,418,418);groundGeo.rotateX(-Math.PI/2)
-const ground=new T.Mesh(groundGeo,groundMat);scene.add(ground);let colors=new Float32Array(groundGeo.attributes.position.count*3),gc=new T.Color(),baseHeights=null,baseColors=null
+// Reused original procedural material techniques from backrooms-world/src/10-textures.js.
+function grain(c,n,strength=22){const d=c.getImageData(0,0,n,n);let seed=9281;for(let i=0;i<d.data.length;i+=4){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const k=(seed/4294967296-.5)*strength;for(let j=0;j<3;j++)d.data[i+j]=Math.max(0,Math.min(255,d.data[i+j]+k))}c.putImageData(d,0,0)}
+const groundTex=texture(c=>{c.fillStyle='#c8c8c8';c.fillRect(0,0,256,256);grain(c,256,34);for(let i=0;i<1600;i++){c.fillStyle=i%2?'#525b5415':'#faf7ee24';c.fillRect(Math.random()*256,Math.random()*256,2,1)}},256);groundTex.repeat.set(1300,1300)
+const roofTex=texture(c=>{c.fillStyle='#e1ded4';c.fillRect(0,0,256,256);for(let y=0;y<256;y+=32){for(let x=-16+(y%64)/2;x<256;x+=32){c.fillStyle='#a2a7a6';c.fillRect(x,y,32,2);c.fillRect(x,y,2,32);c.fillStyle='#eeeae2';c.fillRect(x+2,y+2,28,1)}}grain(c,256,15)},256)
+const groundMat=new T.MeshStandardMaterial({vertexColors:true,map:groundTex,roughness:1}),groundGeo=new T.PlaneGeometry(10032,10032,418,418);groundGeo.rotateX(-Math.PI/2)
+const ground=new T.Mesh(groundGeo,groundMat);scene.add(ground);ground.receiveShadow=true;let colors=new Float32Array(groundGeo.attributes.position.count*3),gc=new T.Color(),baseHeights=null,baseColors=null
 function paintGround(s){let a=groundGeo.attributes.position;if(!baseHeights){baseHeights=new Float32Array(a.count);baseColors=new Float32Array(a.count*3);for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),h=terrain(x,z),k=zone(x,z);baseHeights[i]=h;gc.set(k==='city'?0x9ba9ba:k==='lake'?0x537c99:h>550?0xd7e6ee:k==='mountain'?0x7a8e91:0x94af9d);gc.multiplyScalar(.91+hash(Math.floor(x/24),Math.floor(z/24),2)*.15);baseColors.set([gc.r,gc.g,gc.b],i*3)}}
 let snowy=!!s?.rules.snow,snow=new T.Color(0xe3e9ed);for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),c=s?.craters?.[Math.round(x/24)+','+Math.round(z/24)]||0;a.setY(i,Math.max(-500,baseHeights[i]-c)-.045);let b=i*3;if(snowy&&zone(x,z)!=='lake'){colors[b]=snow.r;colors[b+1]=snow.g;colors[b+2]=snow.b}else{colors[b]=baseColors[b];colors[b+1]=baseColors[b+1];colors[b+2]=baseColors[b+2]}}
 a.needsUpdate=true;if(!groundGeo.getAttribute('color'))groundGeo.setAttribute('color',new T.BufferAttribute(colors,3));else groundGeo.attributes.color.needsUpdate=true;groundGeo.computeVertexNormals()}
 paintGround(null)
-const roadMat=new T.MeshLambertMaterial({map:street}),roads=new T.InstancedMesh(box,roadMat,1200);scene.add(roads);roads.count=0;roads.frustumCulled=false
+const roadMat=new T.MeshStandardMaterial({map:street,roughness:.96}),roads=new T.InstancedMesh(box,roadMat,1200);scene.add(roads);roads.count=0;roads.frustumCulled=false;roads.receiveShadow=true
 const lake=mesh(scene,new T.MeshPhongMaterial({color:0x5c9fca,transparent:true,opacity:.7,shininess:90}),-1100,-.15,-1920,1520,.1,1210,new T.CylinderGeometry(.5,.5,1,80))
 
-const windows=texture(c=>{c.fillStyle='#a3b3c7';c.fillRect(0,0,512,512);for(let y=0;y<8;y++){c.fillStyle='#66748c';c.fillRect(0,y*64,512,7);for(let x=0;x<7;x++){c.fillStyle=Math.random()<.26?'#ffe1a4':'#394f6c';c.fillRect(8+x*73,y*64+14,58,39);c.fillStyle='#ffffff42';c.fillRect(8+x*73,y*64+14,58,5);c.fillRect(36+x*73,y*64+14,2,39)}}})
-const facade=new T.MeshLambertMaterial({map:windows})
-facade.onBeforeCompile=s=>s.vertexShader=s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n#ifdef USE_INSTANCING\nvMapUv.y*=max(1.,floor(length(instanceMatrix[1].xyz)/24.+.5));\n#endif')
-const buildings=new T.InstancedMesh(box,facade,18000),roofs=new T.InstancedMesh(box,new T.MeshLambertMaterial({color:0xf2f7ff}),18000),trees=new T.InstancedMesh(new T.ConeGeometry(1,1,8),new T.MeshLambertMaterial({color:0x327477}),10000)
-for(let m of [buildings,roofs,trees]){scene.add(m);m.frustumCulled=false}
-const roofGeo=new T.BufferGeometry();roofGeo.setAttribute('position',new T.Float32BufferAttribute([-1,0,-1,1,0,-1,0,1,-1,-1,0,1,0,1,1,1,0,1,-1,0,-1,0,1,-1,0,1,1,-1,0,-1,0,1,1,-1,0,1,1,0,-1,1,0,1,0,1,1,1,0,-1,0,1,1,0,1,-1],3));roofGeo.computeVertexNormals();const gables=new T.InstancedMesh(roofGeo,new T.MeshLambertMaterial({color:0x8b4e40,side:T.DoubleSide}),1600);scene.add(gables);gables.frustumCulled=false
+const windows=texture(c=>{let n=256;c.fillStyle='#d3cec3';c.fillRect(0,0,n,n);grain(c,n,20);
+c.fillStyle='#aeb0ad';c.fillRect(0,229,n,27);c.fillRect(0,0,n,12);c.fillStyle='#8a8c87';c.fillRect(0,229,n,3);
+c.fillStyle='#777c7c';c.fillRect(30,37,196,165);c.fillStyle='#323c43';c.fillRect(35,42,186,155);
+let g=c.createLinearGradient(0,42,0,197);g.addColorStop(0,'#839aa7');g.addColorStop(.38,'#687b86');g.addColorStop(1,'#2c414b');c.fillStyle=g;c.fillRect(40,47,176,145);
+c.fillStyle='#bec9cd55';c.beginPath();c.moveTo(40,47);c.lineTo(120,47);c.lineTo(215,147);c.lineTo(215,185);c.closePath();c.fill();c.fillStyle='#5d6667';c.fillRect(123,42,7,155);c.fillRect(35,119,186,4);c.fillStyle='#e5e4db';c.fillRect(25,201,206,6);
+},256)
+const facade=new T.MeshStandardMaterial({map:windows,roughness:.87})
+facade.onBeforeCompile=s=>s.vertexShader=s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n#ifdef USE_INSTANCING\nvMapUv.x*=max(1.,floor((abs(normal.x)>.5?length(instanceMatrix[2].xyz):length(instanceMatrix[0].xyz))/3.+.5));\nvMapUv.y*=max(1.,floor(length(instanceMatrix[1].xyz)/3.+.5));\n#endif')
+const buildings=new T.InstancedMesh(box,facade,18000),roofs=new T.InstancedMesh(box,new T.MeshStandardMaterial({color:0xe5e1d8,map:roofTex,roughness:.92}),18000),trees=new T.InstancedMesh(new T.ConeGeometry(1,1,8),new T.MeshStandardMaterial({color:0x9aa69a,roughness:1}),10000)
+for(let m of [buildings,roofs,trees]){scene.add(m);m.frustumCulled=false;m.castShadow=true;m.receiveShadow=true}
+const roofGeo=new T.BufferGeometry();roofGeo.setAttribute('position',new T.Float32BufferAttribute([-1,0,-1,1,0,-1,0,1,-1,-1,0,1,0,1,1,1,0,1,-1,0,-1,0,1,-1,0,1,1,-1,0,-1,0,1,1,-1,0,1,1,0,-1,1,0,1,0,1,1,1,0,-1,0,1,1,0,1,-1],3));roofGeo.computeVertexNormals();const gables=new T.InstancedMesh(roofGeo,new T.MeshStandardMaterial({color:0x777d80,roughness:.9,side:T.DoubleSide}),1600);scene.add(gables);gables.frustumCulled=false;gables.castShadow=true;gables.receiveShadow=true
 const o=new T.Object3D()
 function add(m,x,y,z,w,h,d,color){if(m.count>=m.instanceMatrix.count)return;o.position.set(x,y,z);o.scale.set(w,h,d);o.updateMatrix();if(color)m.setColorAt(m.count,new T.Color(color));m.setMatrixAt(m.count++,o.matrix)}
 let previousBroken,region='',cubes=[],people={},parts=[],last=-1
 let glass=new T.MeshBasicMaterial({color:0x00faff,transparent:true,opacity:.68}),edge=new T.EdgesGeometry(box),line=new T.LineBasicMaterial({color:0xffffff})
 let groundKey='',rubbleMat=new T.MeshLambertMaterial({color:0x8e99a7}),rubble=new T.InstancedMesh(box,rubbleMat,4000);scene.add(rubble);rubble.frustumCulled=false
-const trunk=new T.InstancedMesh(new T.CylinderGeometry(.20,.37,1,9),new T.MeshLambertMaterial({color:0x756252}),5000);scene.add(trunk);trunk.frustumCulled=false
+const trunk=new T.InstancedMesh(new T.CylinderGeometry(.20,.37,1,9),new T.MeshLambertMaterial({color:0x756252}),5000);scene.add(trunk);trunk.frustumCulled=false;trunk.castShadow=true;trunk.receiveShadow=true
 const caveGroup=group(scene),caveBlocks=[],caveMat=new T.MeshLambertMaterial({color:0x6e7881}),caveFloor=new T.MeshLambertMaterial({color:0x535e68});
 function caveBox(x,y,z,w,h,d,mat=caveMat){let m=mesh(caveGroup,mat,x,y,z,w,h,d);caveBlocks.push({x,y,z,w,h,d,color:mat.color.getStyle()});return m}
 for(let r of caveRooms){caveBox(r.x,-500.5,r.z,r.w*2,1,r.d*2,caveFloor)
@@ -44,9 +57,14 @@ if(r!==caveRooms[0])caveBox(r.x,-500+r.h+.6,r.z,r.w*2,1.2,r.d*2)
 for(let [axis,sign] of [[0,-1],[0,1],[1,-1],[1,1]]){let len=axis?r.w:r.d;for(let q=-len;q<len;q+=4){let x=axis?r.x+q+2:r.x+sign*r.w,z=axis?r.z+sign*r.d:r.z+q+2,tx=x+(axis?0:sign*.8),tz=z+(axis?sign*.8:0);if(caveAt(tx,tz))continue;caveBox(x,-500+r.h*.5,z,axis?4:1,r.h,axis?1:4)}}
 if(r!==caveRooms[0])for(let k=-Math.max(r.w,r.d)+12;k<Math.max(r.w,r.d);k+=22){let x=r.w>r.d?r.x+k:r.x,z=r.w>r.d?r.z:r.z+k;mesh(caveGroup,new T.MeshBasicMaterial({color:0xc3dfff}),x,-500+r.h-.5,z,2,.15,1)}}
 const dynamicObjects=new Map(),sparkMat=new T.MeshBasicMaterial({color:0xffefb9,transparent:true,opacity:.65}),shieldMat=new T.MeshPhongMaterial({color:0x84d7ff,transparent:true,opacity:.17,depthWrite:false,side:T.DoubleSide})
-const debrisGeo=new T.BoxGeometry(1,1,1),rockMat=new T.MeshLambertMaterial({color:0x929ca5}),woodMat=new T.MeshLambertMaterial({color:0x77573b}),fieldMat=new T.MeshBasicMaterial({color:0x287dff,transparent:true,opacity:.7,depthWrite:false}),redMat=new T.MeshBasicMaterial({color:0xf84946,transparent:true,opacity:.9,depthWrite:false}),violetMat=new T.MeshBasicMaterial({color:0xb276ff,transparent:true,opacity:.95,depthWrite:false})
+const debrisGeo=new T.BoxGeometry(1,1,1),rockMat=new T.MeshStandardMaterial({color:0x92928a,roughness:.95}),woodMat=new T.MeshStandardMaterial({color:0x77573b,roughness:.9}),fieldMat=new T.MeshBasicMaterial({color:0x287dff,transparent:true,opacity:.9,depthWrite:false}),redMat=new T.MeshBasicMaterial({color:0xff5046,transparent:true,opacity:.95,depthWrite:false}),violetMat=new T.MeshBasicMaterial({color:0xb276ff,transparent:true,opacity:.95,depthWrite:false})
+const arcGeo=new T.TorusGeometry(.55,.018,6,44,Math.PI*1.55),glowGeo=new T.SphereGeometry(.64,22,16),coreGeo=new T.SphereGeometry(.29,16,12);
+// View-dependent luminous shell, adapted from the existing combat-visuals Fresnel material.
+function energyShell(color){return new T.ShaderMaterial({uniforms:{tint:{value:color}},vertexShader:'varying vec3 n; varying vec3 v; void main(){vec4 p=modelViewMatrix*vec4(position,1.); n=normalize(normalMatrix*normal);v=normalize(-p.xyz);gl_Position=projectionMatrix*p;}',fragmentShader:'varying vec3 n; varying vec3 v; uniform vec3 tint; void main(){float f=pow(1.-abs(dot(normalize(n),normalize(v))),2.);gl_FragColor=vec4(tint,.08+.65*f);}',transparent:true,depthWrite:false,blending:T.AdditiveBlending})}
+const energyCache=new Map();
+function energyMaterials(mat){if(!energyCache.has(mat)){let col=mat.color.clone(),rim=new T.MeshBasicMaterial({color:col.clone().lerp(new T.Color(0xffffff),.4),transparent:true,opacity:.8,blending:T.AdditiveBlending,depthWrite:false}),core=new T.MeshBasicMaterial({color:col.clone().lerp(new T.Color(0xffffff),.75)});energyCache.set(mat,{rim,core,shell:energyShell(col)})}return energyCache.get(mat)}
 function objects(s,p){let active=new Set();for(let [kind,list] of [['debris',s.debris||[]],['shot',s.shots||[]],['field',s.fields||[]]])for(let d of list){let key=kind+d.id;active.add(key);let m=dynamicObjects.get(key);if(!m){let mat=kind==='debris'?(d.wood?woodMat:rockMat):kind==='field'?fieldMat:d.type==='合成弾'?violetMat:redMat;m=mesh(scene,mat,0,0,0,1,1,1,kind==='debris'?debrisGeo:ball);dynamicObjects.set(key,m)
-if(kind!=='debris'){let r=new T.Mesh(new T.TorusGeometry(.62,.025,6,30),mat);r.rotation.x=Math.PI*.31;m.add(r)}}
+if(kind==='debris'){m.castShadow=true;m.receiveShadow=true}else{let energy=energyMaterials(mat);m.add(new T.Mesh(glowGeo,energy.shell));m.add(new T.Mesh(coreGeo,energy.core));for(let i=0;i<3;i++){let r=new T.Mesh(arcGeo,energy.rim);r.rotation.set(i*1.04,.6+i*.9,i*1.1);m.add(r)}}}
 m.position.set(d.x,d.y,d.z);m.visible=Math.hypot(d.x-p.x,d.y-p.y,d.z-p.z)<1100
 if(kind==='debris'){m.scale.set(d.size*(d.wood?.45:1),d.size*(d.wood?2.7:.7),d.size*.82);m.rotation.set(d.rx,0,d.rz)}else{let r=kind==='field'?8+Math.sin(s.time*8)*1.7:d.r*2;m.scale.setScalar(r);m.rotation.set(.3,s.time*6,s.time*2)}}
 for(let [key,m] of dynamicObjects)if(!active.has(key)){scene.remove(m);dynamicObjects.delete(key)}}
@@ -56,8 +74,8 @@ if(region!==key){region=key;buildings.count=roofs.count=trees.count=trunk.count=
 let damaged=new Set(Object.keys(s.broken).map(k=>k.split(':')[0]));
 for(let x=i-16;x<=i+16;x++)for(let z=j-16;z<=j+16;z++){let b=building(x,z),base=b.base,biome=zone(b.x,b.z),d=Math.hypot(b.x-p.x,b.z-p.z)
 if(biome==='city'&&Math.abs(base)<.01)add(roads,b.x,-.04,b.z,48,.06,48)
-if(!b.h){for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x21684f)}continue}
-let color=[0xc3cee9,0xfce4ca,0x8eaccf,0xf6f6ff][Math.floor(hash(x,z,4)*4)],floors=Math.ceil(b.h/3),step=b.w/2,collapse=s.collapsed?.[b.id]??floors,top=Math.min(floors,collapse)
+if(!b.h){for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x42614b)}continue}
+let color=[0xd3d0c8,0xdac0a4,0xb8c3c7,0xe3ded5][Math.floor(hash(x,z,4)*4)],floors=Math.ceil(b.h/3),step=b.w/2,collapse=s.collapsed?.[b.id]??floors,top=Math.min(floors,collapse)
 if(s.broken[b.id])continue
 // detailed exterior, door and floor slabs within 110 m; distant structures are merged.
 if(d<112||damaged.has(b.id)&&d<320){
@@ -71,7 +89,7 @@ if(edge&&!door){if(ix===0||ix===3)add(buildings,b.x+(ix===0?-1:1)*(b.w-.22),y+1.
 add(roofs,tx,y+2.94,tz,step,.12,step,0xd9e2ef)}
 if(high<top)add(buildings,b.x,base+3*(high+top)/2,b.z,b.w*2,3*(top-high),b.w*2,color)
 }else if(top>0)add(buildings,b.x,base+top*1.5,b.z,b.w*2,top*3,b.w*2,color)
-if(top>0){add(roofs,b.x,base+top*3+.08,b.z,b.w*2+.4,.18,b.w*2+.4);if(b.kind==='house'&&top===floors)add(gables,b.x,base+top*3,b.z,b.w+.4,2.6,b.w+.4,s.rules.snow?0xe6ebef:0x9d6554)}
+if(top>0){add(roofs,b.x,base+top*3+.08,b.z,b.w*2+.4,.18,b.w*2+.4);if(b.kind==='house'&&top===floors)add(gables,b.x,base+top*3,b.z,b.w+.4,2.6,b.w+.4,s.rules.snow?0xe6ebef:0x6e7071)}
 if(top<floors&&!(s.debris||[]).length)for(let k=0;k<Math.min(36,(floors-top)*4);k++)add(rubble,b.x+(hash(x,z,k+31)-.5)*b.w*2.5,base+.35+hash(x,z,k)*1.2,b.z+(hash(x,z,k+12)-.5)*b.w*2.5,1+hash(x,z,k)*2,.7+hash(x,z,k+3)*1.3,1.5)
 }
 for(let m of [buildings,roofs,trees,trunk,roads,rubble,gables]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
@@ -81,22 +99,23 @@ function avatar(a){return makeAvatar(scene,a)}
 let preview,previewKey
 const snowGeo=new T.BufferGeometry(),snowPositions=new Float32Array(600*3);for(let i=0;i<snowPositions.length;i++)snowPositions[i]=Math.random()*36-18;snowGeo.setAttribute('position',new T.BufferAttribute(snowPositions,3));let snowCloud=new T.Points(snowGeo,new T.PointsMaterial({color:0xffffff,size:.09,transparent:true,opacity:.85}));scene.add(snowCloud)
 
-export function draw(s,id,yaw,pitch,edit,dt,firstPerson=false,cameraDistance=5.1){
-if(!renderer){let canvas=document.querySelector('#view');renderer=canvas.getContext('webgl2',{antialias:true})?new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'}):software(canvas);renderer.setPixelRatio(Math.min(devicePixelRatio,1.35))}
+export function draw(s,id,yaw,pitch,edit,dt,firstPerson=false,cameraDistance=5.1,title=false){
+if(!renderer){let canvas=document.querySelector('#view');renderer=canvas.getContext('webgl2',{antialias:true})?new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'}):software(canvas);renderer.setPixelRatio(Math.min(devicePixelRatio,1.2));if(renderer.isWebGLRenderer){renderer.shadowMap.enabled=true;if(innerWidth<1000)sun.shadow.mapSize.set(768,768);renderer.shadowMap.type=T.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15}}
 if(cam.aspect!==innerWidth/innerHeight||renderer.domElement.clientWidth!==innerWidth||!cam.userData.size||cam.userData.size!==innerWidth){renderer.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();cam.userData.size=innerWidth}
-let p=s.players[id]||{x:0,y:0,z:0};town(p,s);objects(s,p);caveGroup.visible=p.y< -440;snowCloud.visible=!!s.rules.snow;snowCloud.position.set(p.x,p.y+8,p.z);if(snowCloud.visible){for(let k=1;k<snowPositions.length;k+=3){snowPositions[k]-=dt*2;if(snowPositions[k]<-18)snowPositions[k]+=36}snowGeo.attributes.position.needsUpdate=true}
-sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xa6d7ff);scene.fog.color.copy(sky);hemi.intensity=p.y< -450?.8:1.8;scene.fog.density=p.y< -450?.0035:.00048;sun.intensity=p.y< -450?.65:s.rules.night?.22:2.35
+let p=title?{x:0,y:4,z:-12}:s.players[id]||{x:0,y:0,z:0};town(p,s);objects(s,p);caveGroup.visible=p.y< -440;snowCloud.visible=!!s.rules.snow;snowCloud.position.set(p.x,p.y+8,p.z);if(snowCloud.visible){for(let k=1;k<snowPositions.length;k+=3){snowPositions[k]-=dt*2;if(snowPositions[k]<-18)snowPositions[k]+=36}snowGeo.attributes.position.needsUpdate=true}
+sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xb7c7d0);scene.fog.color.copy(sky);hemi.intensity=p.y< -450?.9:s.rules.night?.6:1.25;scene.fog.density=p.y< -450?.0035:.0012;sun.intensity=p.y< -450?.5:s.rules.night?.25:2.5;sun.position.set(p.x-65,p.y+95,p.z+50);sun.target.position.set(p.x,p.y,p.z);if(renderer.isWebGLRenderer&&(!cam.userData.shadowTime||performance.now()-cam.userData.shadowTime>140)){renderer.shadowMap.needsUpdate=true;cam.userData.shadowTime=performance.now()}
 for(let k in people)if(!s.players[k]||people[k].key!==JSON.stringify(s.players[k].look)){people[k].label?.remove();scene.remove(people[k].root);delete people[k]}
 for(let q of Object.values(s.players)){let a=people[q.id]??=avatar(q.look),{root,g,legs,arms,tail,mouth}=a
 a.pid=q.id;root.visible=!q.dead&&!edit;let delta=root.position.distanceTo(new T.Vector3(q.x,q.y,q.z));if(delta>40||!a.placed){root.position.set(q.x,q.y,q.z);a.placed=true}else root.position.lerp(new T.Vector3(q.x,q.y,q.z),Math.min(1,dt*22));root.rotation.y=Math.PI-q.yaw;attachImported(a,q.look.model,!!renderer.isWebGLRenderer)
 let walk=q.move?Math.sin(s.time*(q.move>20?17:10))*(q.move>20?.92:.54):0,hit=q.anim?Math.sin(Math.min(1,q.anim/.38)*Math.PI):0
 g.rotation.x=q.grabbedBy?-.65:q.stun?-.72*Math.min(1,Math.hypot(q.vx,q.vz)/35):q.pose==='寝る'?1.57:q.move>20?.22:0;g.rotation.y=q.anim&&q.act==='殴る'?Math.sin(hit)*.32:0;g.rotation.z=q.stun?Math.sin(s.time*9)*.25:0
-g.position.y=q.pose==='座る'?.28:q.pose==='寝る'?.24:.84+Math.abs(walk)*.07
+g.position.y=q.pose==='座る'?.28:q.pose==='寝る'?.24:.84+Math.abs(walk)*.035+(q.move?0:Math.sin(s.time*2.5)*.009)
 legs[0].rotation.x=q.pose==='座る'?-1.4:walk;legs[1].rotation.x=q.pose==='座る'?-1.4:-walk-(q.act==='蹴る'?hit*1.65:0)
 arms[0].rotation.x=q.guard?-2.3:-walk;arms[1].rotation.x=q.guard?-2.3:q.pose==='手を振る'?-2.7:walk-hit*1.8
-animateImported(a,q,dt,walk,hit);if(a.elbows){a.elbows[0].rotation.x=q.guard?-1.4:q.holding?-1.0:Math.max(0,-walk)*.9;a.elbows[1].rotation.x=q.guard?-1.4:q.anim&&q.act==='殴る'?-.28:Math.max(0,walk)*.9;a.knees[0].rotation.x=q.pose==='座る'?1.4:Math.max(0,walk)*.8;a.knees[1].rotation.x=q.pose==='座る'?1.4:Math.max(0,-walk)*.8}if(q.holding){arms[0].rotation.x=arms[1].rotation.x=-1.4}if(!a.shield){a.shield=mesh(root,shieldMat,0,.95,0,2.5,2.5,2.5,ball)}a.shield.visible=!!q.shield;tail.rotation.x=.12+Math.abs(walk)*.45+(q.impact?Math.min(1.2,Math.hypot(q.vx,q.vz)*.01):0);if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
+animateImported(a,q,dt,walk,hit);if(a.elbows){a.elbows[0].rotation.x=q.guard?-1.4:q.holding?-1.0:Math.max(0,-walk)*.9;a.elbows[1].rotation.x=q.guard?-1.4:q.anim&&q.act==='殴る'?-.28:Math.max(0,walk)*.9;a.knees[0].rotation.x=q.pose==='座る'?1.4:Math.max(0,walk)*.8;a.knees[1].rotation.x=q.pose==='座る'?1.4:Math.max(0,-walk)*.8}if(q.holding){arms[0].rotation.x=arms[1].rotation.x=-1.4}if(!a.shield){a.shield=mesh(root,shieldMat,0,.95,0,2.5,2.5,2.5,ball)}a.shield.visible=!!q.shield;tail.rotation.x=.08+Math.sin(s.time*3)*.035+Math.abs(walk)*.35+(q.impact?Math.min(1.2,Math.hypot(q.vx,q.vz)*.01):0);if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
 if(edit){if(previewKey!==JSON.stringify(edit)){if(preview)scene.remove(preview.root);preview=avatar(edit);previewKey=preview.key}
 attachImported(preview,edit.model,!!renderer.isWebGLRenderer);preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,.95,2.65);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
+else if(title){if(preview)preview.root.visible=false;cam.clearViewOffset();cam.position.set(-3.8,4.8,-21);cam.lookAt(7,7,120)}
 else{if(preview)preview.root.visible=false;cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=firstPerson?.1:cameraDistance
 for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(b){l=k-.2;break}}
 let offset=Math.min(.78,l*.2);cam.position.set(p.x-x*l-z*offset,p.y+1.4+pitch*l,p.z-z*l+x*offset);cam.lookAt(p.x+x*2-z*offset,p.y+1.1-pitch*2,p.z+z*2+x*offset);if(l<1&&people[id]){people[id].root.visible=false;cam.position.set(p.x,p.y+1.56,p.z);cam.lookAt(p.x+x*Math.cos(pitch)*10,p.y+1.56-Math.sin(pitch)*10,p.z+z*Math.cos(pitch)*10)}}
@@ -105,7 +124,7 @@ for(let e of s.fx){if(e.t<last||dist(e,p)>520)continue;let rubble=e.type==='崩�
 if(effectColors[e.type]&&!['合成弾','引力','斥力'].includes(e.type)){let mat=new T.MeshBasicMaterial({color,transparent:true,opacity:.82,depthWrite:false,side:T.DoubleSide}),ring=new T.Mesh(new T.TorusGeometry(1,.038,7,40),mat);scene.add(ring);ring.position.set(e.x,e.y+1,e.z);ring.rotation.x=-Math.PI/2;let range={衝撃波:160,引力:150,斥力:240,重力波:90,合成弾:90,時間停止:65,念動力:100}[e.type]||4;parts.push({v:ring,t:.65,max:.65,range,ring:true})
 if(['障壁'].includes(e.type)){let orb=new T.Mesh(new T.SphereGeometry(1,18,12),new T.MeshBasicMaterial({color,transparent:true,opacity:.36,depthWrite:false}));scene.add(orb);orb.position.set(e.x+Math.sin(e.yaw)*2,e.y+1.3,e.z-Math.cos(e.yaw)*2);parts.push({v:orb,t:.65,max:.65,range:e.type==='障壁'?2:6,ring:true,orb:true,dx:e.type==='合成弾'?Math.sin(e.yaw)*250:0,dz:e.type==='合成弾'?-Math.cos(e.yaw)*250:0})}}
 for(let i=0;i<(rubble?10:8);i++){let n=rubble?1+Math.random()*3:.12,v=mesh(scene,color,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*19-9,y:Math.random()*17,z:Math.random()*19-9})}}
-last=s.time+.00001;parts=parts.filter(a=>{a.t-=dt;if(a.ring){let f=1-a.t/a.max;a.v.scale.setScalar(.3+a.range*(a.orb?.6:1)*f);a.v.material.opacity=(1-f)*.8;if(a.orb){a.v.position.x+=(a.dx||0)*dt;a.v.position.z+=(a.dz||0)*dt}if(a.t<=0){scene.remove(a.v);a.v.geometry.dispose();a.v.material.dispose();return false}return true}a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
+last=title?-1:s.time+.00001;parts=parts.filter(a=>{a.t-=dt;if(a.ring){let f=1-a.t/a.max;a.v.scale.setScalar(.3+a.range*(a.orb?.6:1)*f);a.v.material.opacity=(1-f)*.8;if(a.orb){a.v.position.x+=(a.dx||0)*dt;a.v.position.z+=(a.dz||0)*dt}if(a.t<=0){scene.remove(a.v);a.v.geometry.dispose();a.v.material.dispose();return false}return true}a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
 renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:fixed;pointer-events:none;transform:translate(-50%,-100%);font-size:14px;background:#10223dcc;padding:3px 8px;border-radius:4px';document.body.append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z< -1)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';node.textContent=q.look.name+'  '+q.hp+' HP'}}
 function software(canvas){
 const ctx=canvas.getContext('2d'),v=new T.Vector3();let lastDraw=0

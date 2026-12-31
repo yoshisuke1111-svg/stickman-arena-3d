@@ -6,9 +6,9 @@ export const lowerNames=['パンツ','プリーツスカート','ショートパ
 export const shoes=['スニーカー','ブーツ','ローファー','厚底','ショートブーツ']
 export const accessories=['なし','眼鏡','リボン','ヘッドホン','ヘアピン','ネックレス']
 const sphere=new T.SphereGeometry(.5,20,14),cylinder=new T.CylinderGeometry(.5,.5,1,16),box=new T.BoxGeometry(),materials=new Map()
-function mat(c){if(!materials.has(c))materials.set(c,new T.MeshStandardMaterial({color:c,roughness:.78}));return materials.get(c)}
+function mat(c){if(!materials.has(c))materials.set(c,new T.MeshStandardMaterial({color:c,roughness:.63}));return materials.get(c)}
 function group(p,x=0,y=0,z=0){let g=new T.Group();p.add(g);g.position.set(x,y,z);return g}
-function m(p,c,x,y,z,w,h,d,geo=sphere){let a=new T.Mesh(geo,mat(c));p.add(a);a.position.set(x,y,z);a.scale.set(w,h,d);return a}
+function m(p,c,x,y,z,w,h,d,geo=sphere){let a=new T.Mesh(geo,mat(c));p.add(a);a.position.set(x,y,z);a.scale.set(w,h,d);a.castShadow=true;a.receiveShadow=true;return a}
 function lathe(points){return new T.LatheGeometry(points.map(([r,y])=>new T.Vector2(r,y)),24)}
 const torso=lathe([[.12,-.35],[.20,-.23],[.17,-.08],[.22,.10],[.255,.22],[.19,.31],[.09,.36]])
 const limb=lathe([[.065,-.5],[.084,-.39],[.092,-.13],[.11,.22],[.09,.42],[.05,.5]])
@@ -33,10 +33,10 @@ let x=side*.092,eye=group(head,x,-.005,.174);eye.rotation.y=side*.18;eye.rotatio
 const w=.116+(a.eyes===4?.01:0),h=.077+(a.eyes||0)*.006
 m(eye,0x372a39,0,0,0,1.08,1.12,1,eyeShape(w,h))
 m(eye,0xfff5f0,0,-.008,.003,1,0.91,1,eyeShape(w,h))
-m(eye,a.eye,0,-.003,.011,.058,.076,.012)
-m(eye,0x161522,0,-.003,.017,.028,.054,.009)
-m(eye,0xffffff,-.013,.019,.021,.017,.021,.006)
-m(eye,0xc5eaf7,.012,-.018,.021,.008,.009,.005);tapered(eye,0x322735,[[-w*.55,0,.012],[-w*.28,h*.32,.014],[w*.18,h*.39,.014],[w*.50,.006,.014]],.006,.65)
+m(eye,0x26323c,0,-.003,.010,.064,.080,.012);m(eye,a.eye,0,-.003,.014,.057,.072,.012)
+m(eye,0x161522,0,-.003,.020,.026,.049,.009)
+m(eye,0xffffff,-.013,.019,.025,.017,.021,.006)
+m(eye,0xc5eaf7,.012,-.018,.025,.008,.009,.005);tapered(eye,0x322735,[[-w*.55,0,.012],[-w*.28,h*.32,.014],[w*.18,h*.39,.014],[w*.50,.006,.014]],.006,.65)
 eyes.push(eye)
 let brow=tapered(head,hair,[[x-side*.049,.081,.18],[x,.092+(a.brow-2)*.008,.188],[x+side*.05,.072,.16]],.009);brows.push(brow)
 m(head,skin,side*.197,-.048,0,.061,.102,.073)
