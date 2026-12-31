@@ -1,3 +1,5 @@
+import {MAX_MODEL,inspectModel} from './model-format.mjs'
+import {setModelFetcher,parseModel,dropModel} from './imported-avatar.js'
 import {hairNames,clothesNames,faceNames,lowerNames,shoes,accessories} from './avatar.js'
 import {createVoice} from './voice.js'
 import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,terrain,zone} from './sim.mjs'
@@ -5,18 +7,23 @@ import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 let s=initial(),id='solo',code='',host=true,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.32,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=false,cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
+let modelData=null,modelName='',modelShared='',uploadBusy=false;
 let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
+delete look.model;
+const relayBase=()=>window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com';setModelFetcher(async key=>{let r=await fetch(relayBase()+'/api/avatar/'+code+'/'+key,{headers:{Authorization:'Bearer '+resumeKey}});if(!r.ok)throw Error('取得失敗');return r.arrayBuffer()});
 function msg(x){clearTimeout(timer);$('msg').textContent=x;timer=setTimeout(()=>$('msg').textContent='',2800)}
 function modal(t,html){$('title').textContent=t;$('body').innerHTML=html;$('err').textContent='';panel.showModal()}
 on('close',()=>panel.close());panel.onclose=()=>{editing=false;panel.className='';$('home').hidden=started;keys={};sx=sz=0}
-function save(){localStorage.setItem('winter.look',JSON.stringify(look))}
+function save(){let a={...look};delete a.model;localStorage.setItem('winter.look',JSON.stringify(a))}
+async function shareModel(){if(!modelData||!online||!resumeKey||uploadBusy||modelShared&&s.players[id]?.look.model===modelShared&&look.model===modelShared)return;uploadBusy=true;try{let r=await fetch(relayBase()+'/api/avatar/'+code,{method:'POST',headers:{Authorization:'Bearer '+resumeKey,'Content-Type':'application/octet-stream'},body:modelData}),d=await r.json();if(!r.ok)throw Error(d.error||'共有失敗');modelShared=d.key;await parseModel(d.key,modelData);look.model=d.key;msg('モデルを部屋に共有しました')}catch(e){msg(e.message||'モデルを共有できません')}finally{uploadBusy=false}}
 on('custom',()=>{editing=true;$('home').hidden=true;panel.className='avatar'
 const select=(k,l,options)=>'<label>'+l+'<select id="'+k+'">'+options.map((v,j)=>'<option value="'+j+'">'+v+'</option>').join('')+'</select></label>'
 const field=(k,l,min,max,step)=>'<label>'+l+'<input id="'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+look[k]+'"></label>'
-modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+select('face','顔の輪郭',faceNames)+select('body','体格',['標準','細身','がっしり','小柄','大柄','長身','華奢','広い肩','すらっと','中肉'])+select('style','髪型',hairNames)+field('hairLength','髪の長さ',.5,1.7,.01)+select('outfit','上着',clothesNames)+select('lower','ボトム',lowerNames)+select('shoe','靴',shoes)+select('accessory','小物',accessories)+field('eyes','目の形',0,4,1)+field('brow','眉',0,4,1)+Object.entries({hair:'髪色',eye:'瞳色',skin:'肌',coat:'上着色',pants:'ボトム色',trim:'小物色'}).map(([k,l])=>'<label>'+l+'<input id="'+k+'" type="color" value="'+look[k]+'"></label>').join('')+field('width','肩幅',.75,1.25,.01)+field('height','身長',.75,1.25,.01)+'<button class="main" id="done">決定</button>')
+modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+select('face','顔の輪郭',faceNames)+select('body','体格',['標準','細身','がっしり','小柄','大柄','長身','華奢','広い肩','すらっと','中肉'])+select('style','髪型',hairNames)+field('hairLength','髪の長さ',.5,1.7,.01)+select('outfit','上着',clothesNames)+select('lower','ボトム',lowerNames)+select('shoe','靴',shoes)+select('accessory','小物',accessories)+field('eyes','目の形',0,4,1)+field('brow','眉',0,4,1)+Object.entries({hair:'髪色',eye:'瞳色',skin:'肌',coat:'上着色',pants:'ボトム色',trim:'小物色'}).map(([k,l])=>'<label>'+l+'<input id="'+k+'" type="color" value="'+look[k]+'"></label>').join('')+field('width','肩幅',.75,1.25,.01)+field('height','身長',.75,1.25,.01)+'<div class=row><button id="pickModel">GLB / VRMを読み込む</button><button id="removeModel">標準に戻す</button><input id="modelFile" type="file" accept=".glb,.vrm" hidden></div><small id="modelInfo">'+esc(modelName||'自作・使用許可のあるモデル（1.5MB以内）。入室時に部屋内へ共有します。WebGL対応端末で表示。')+'</small><button class="main" id="done">決定</button>')
 for(let k in look){if(!$(k))continue;$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
-on('done',()=>{if(online&&socket?.readyState===1)socket.send(JSON.stringify({look}));else if(started)s.players[id].look={...look};panel.close()})})
-on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出しても他の参加者が世界管理を引き継ぎます。</p>'))
+on('pickModel',()=>$('modelFile').click());$('modelFile').onchange=async()=>{let f=$('modelFile').files[0];if(!f)return;try{if(f.size>MAX_MODEL)throw Error('1.5MB以内にしてください');let data=await f.arrayBuffer();inspectModel(data);await parseModel('local',data);modelData=data;modelShared='';modelName=f.name;look.model='local';$('modelInfo').textContent=f.name+'（部屋に参加すると共有されます）'}catch(e){$('modelInfo').textContent=e.message}}
+on('removeModel',()=>{modelData=null;modelName='';modelShared='';delete look.model;dropModel('local');if(online&&socket?.readyState===1)socket.send(JSON.stringify({removeModel:true}));$('modelInfo').textContent='標準モデルに戻しました'});on('done',()=>{if(online&&socket?.readyState===1){socket.send(JSON.stringify({look}));if(modelData)shareModel()}else if(started)s.players[id].look={...look};panel.close()})})
+on('devHome',dev);on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出しても他の参加者が世界管理を引き継ぎます。</p>'))
 function begin(){started=true;resumeAttempts=0;panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('invite').hidden=!code;$('mic').hidden=$('voice').hidden=$('chat').hidden=!code}
 function add(pid,a){let p=player(pid,a);s.players[pid]=p;if(pid===id)spawn(p,0,0);else{let me=s.players[id];spawn(p,me.x+Math.random()*4-2,me.z-2);if(block(s,p.x,p.z))spawn(p)}}
 on('solo',()=>{host=true;code='';id='solo';add(id,look);add('bot',{...look,name:'練習相手',coat:'#3158aa',hair:'#f9f5ee',style:0});spawn(s.players.bot,0,-1.26);begin();msg('正面の練習相手を殴ってみよう')})
@@ -86,13 +93,13 @@ if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
 if(++seq%10===0&&panel.open)map()},1000/30)
 let last=0,bag=''
 function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
-if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance)}catch(e){console.error(e);$('home').hidden=false;msg('3D表示エラー '+e.message);return}}
+if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance)}catch(e){console.error(e);$('home').hidden=false;msg('3D表示エラー '+e.message);requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
-$('status').textContent=(code||'ひとり')+'　'+(code?Object.keys(s.players).length+'人':'練習')+'　'+p.hp+' HP'
+$('status').textContent=(code||'ひとり')+'　'+(code?Object.keys(s.players).length+'人':'練習')+'　'+Math.round(p.hp)+' HP'
 $('hp').value=p.hp;$('grab').textContent=p.holding?'投げる':'掴む';let c=cube(Math.round(p.x/48),Math.ceil(p.z/48));$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m　'+(s.taken[c.id]?'':'◇ '+Math.round(dist(p,c))+' m')
 if(k!==bag){bag=k;$('skills').innerHTML='';for(let [a,n] of Object.entries(p.bag)){let b=document.createElement('button');b.textContent=a+' ×'+n;b.onclick=()=>hit(a);$('skills').append(b)}}}
 requestAnimationFrame(frame)}
-requestAnimationFrame(frame);if(location.hash.length===9)$('join').click();else{try{let r=JSON.parse(sessionStorage.getItem('winter.resume'));if(r?.token&&r.code){code=r.code;resumeKey=r.token;modal('再接続','<button id="rejoin">前の部屋に戻る</button><button id="newGame">タイトルへ</button>');on('rejoin',()=>onlineConnect(false,true));on('newGame',()=>{sessionStorage.removeItem('winter.resume');resumeKey='';panel.close()})}}catch{}}
+requestAnimationFrame(frame);try{let r=JSON.parse(sessionStorage.getItem('winter.resume'));if(r?.token&&r.code&&(!location.hash||location.hash.slice(1)===r.code)){code=r.code;resumeKey=r.token;modal('再接続','<button id="rejoin">前の部屋に戻る</button><button id="newGame">タイトルへ</button>');on('rejoin',()=>onlineConnect(false,true));on('newGame',()=>{sessionStorage.removeItem('winter.resume');resumeKey='';panel.close()})}else if(location.hash.length===9)$('join').click()}catch{};if(new URLSearchParams(location.search).has('dev'))dev()
 
 function admin(a){if(online&&host&&socket?.readyState===1)socket.send(JSON.stringify({admin:a}))}
 function onlineConnect(create,resuming=false){
@@ -103,7 +110,7 @@ if(d.id){id=d.id;host=d.host;online=true;resumeKey=d.resume||resumeKey;if(resume
 if(d.voice){voiceKit.receive(d);return}
 if(d.promoted){host=true;$('world').hidden=false;msg('世界管理を引き継ぎました');return}
 if(!d.state?.players?.[id])return;s=d.state;let newest=s.chat?.at(-1);if(newest&&newest.id!==chatLast){chatLast=newest.id;showChat();if(started&&!$('chatLog'))msg(newest.from+'：'+newest.text)}
-if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(create&&!resuming)$('invite').click();if(resuming)msg('再接続しました')}
+if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(create&&!resuming)$('invite').click();if(modelData&&!resuming)shareModel();if(resuming)msg('再接続しました')}
 }
 w.onclose=()=>{if(w!==sock||leaving)return;if(!finished&&!fall){fallback();return}clearTimeout(timeout);online=false;stopVoice();if(resumeKey&&(finished||resuming)&&resumeAttempts<5){started=false;$('hud').hidden=true;resumeAttempts++;if(panel.open)panel.close();modal('再接続中','<p>通信を再開しています（'+resumeAttempts+'/5）</p><button onclick="sessionStorage.removeItem(&quot;winter.resume&quot;);location.reload()">タイトルへ</button>');setTimeout(()=>onlineConnect(false,true),1500+resumeAttempts*800);return}if($('go')){$('go').disabled=false;$('err').textContent='接続できません。部屋コードとサーバーを確認してください。'}else{started=false;$('hud').hidden=true;if(panel.open)panel.close();modal('接続終了','<button onclick="sessionStorage.removeItem(&quot;winter.resume&quot;);location.reload()">タイトルへ</button>')}}
 }
@@ -122,14 +129,16 @@ setTimeout(async()=>{try{let d=await post('/api/connect',{type,code,resume});if(
 return w
 }
 
-const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html']
+const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','index.html']
 async function sourceEditor(){
-modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button></div><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
+modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button><button id="saveCode">履歴に保存</button><button id="exportCode">ファイル保存</button></div><label>保存履歴<select id="codeHistory"></select><button id="restoreCode">復元</button></label><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
 let original='',dir=window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com'
-async function openFile(){let file=$('filePick').value;try{let r=await fetch(dir+'/source/'+file);if(!r.ok)throw Error();original=await r.text();$('codeText').value=localStorage.getItem('winter.draft.'+file)||original}catch{$('err').textContent='取得失敗。GitHubで直接開いてください。'}}
+function refreshHistory(){let a=JSON.parse(localStorage.getItem('winter.codeHistory.'+$('filePick').value)||'[]');$('codeHistory').innerHTML=a.map((v,i)=>'<option value="'+i+'">'+esc(new Date(v.t).toLocaleString('ja-JP'))+'</option>').join('')}
+async function openFile(){let file=$('filePick').value;try{let r=await fetch(dir+'/source/'+file);if(!r.ok)throw Error();original=await r.text();$('codeText').value=localStorage.getItem('winter.draft.'+file)||original;refreshHistory()}catch{$('err').textContent='取得失敗。GitHubで直接開いてください。'}}
 $('filePick').onchange=openFile;await openFile()
 $('codeText').oninput=()=>localStorage.setItem('winter.draft.'+$('filePick').value,$('codeText').value)
-on('replacePart',()=>{let a=$('oldCode').value;if(!a||!$('codeText').value.includes(a))return $('err').textContent='対象文字列なし';$('codeText').value=$('codeText').value.replaceAll(a,$('newCode').value);$('codeText').oninput();$('err').textContent='置換しました'})
+on('replacePart',()=>{let a=$('oldCode').value;if(!a||!$('codeText').value.includes(a))return $('err').textContent='対象文字列なし';let count=$('codeText').value.split(a).length-1;if(count>1)return $('err').textContent='対象が複数あります。前後の行も含めて指定してください。';$('codeText').value=$('codeText').value.replace(a,$('newCode').value);$('codeText').oninput();$('err').textContent='置換しました'})
+on('saveCode',()=>{let k='winter.codeHistory.'+$('filePick').value,a=JSON.parse(localStorage.getItem(k)||'[]');a.unshift({t:Date.now(),source:$('codeText').value});try{localStorage.setItem(k,JSON.stringify(a.slice(0,6)));refreshHistory();$('err').textContent='履歴に保存しました'}catch{$('err').textContent='保存容量が不足しています'}});on('restoreCode',()=>{let a=JSON.parse(localStorage.getItem('winter.codeHistory.'+$('filePick').value)||'[]'),v=a[+$('codeHistory').value];if(v){$('codeText').value=v.source;$('codeText').oninput()}});on('exportCode',()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('codeText').value],{type:'text/plain'}));a.download=$('filePick').value;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)});
 on('undoCode',()=>{$('codeText').value=original;$('codeText').oninput()})
 on('copyCode',async()=>{await navigator.clipboard.writeText($('codeText').value);$('err').textContent='コピーしました'})
 on('verifyCode',async()=>{try{let r=await fetch(dir+'/api/check-source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:$('filePick').value,source:$('codeText').value})}),d=await r.json();$('err').textContent=d.ok?'構文に問題は見つかりませんでした':d.error}catch{$('err').textContent='検証に接続できませんでした'}})

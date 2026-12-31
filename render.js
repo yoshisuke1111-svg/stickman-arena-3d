@@ -1,3 +1,4 @@
+import {attachImported,animateImported} from './imported-avatar.js'
 import {makeAvatar} from './avatar.js'
 import * as T from 'three'
 import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt} from './sim.mjs'
@@ -16,8 +17,10 @@ for(let i=0;i<49;i+=9)for(let j of [65,426])for(let k of [i,504-i]){rect('#eee',
 for(let i=0;i<8000;i++)rect('#18203312',Math.random()*512,Math.random()*512,2,2)})
 street.repeat.set(1,1)
 const groundMat=new T.MeshLambertMaterial({vertexColors:true}),groundGeo=new T.PlaneGeometry(10032,10032,418,418);groundGeo.rotateX(-Math.PI/2)
-const ground=new T.Mesh(groundGeo,groundMat);scene.add(ground);let colors=new Float32Array(groundGeo.attributes.position.count*3),gc=new T.Color()
-function paintGround(s){let a=groundGeo.attributes.position;for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),h=terrain(x,z,s),k=zone(x,z);a.setY(i,h-.045);gc.set(s?.rules.snow&&k!=='lake'?0xe3e9ed:k==='city'?0x9ba9ba:k==='lake'?0x537c99:h>550?0xd7e6ee:k==='mountain'?0x7a8e91:0x94af9d);gc.multiplyScalar(.91+hash(Math.floor(x/24),Math.floor(z/24),2)*.15);colors.set([gc.r,gc.g,gc.b],i*3)}a.needsUpdate=true;groundGeo.setAttribute('color',new T.BufferAttribute(colors,3));groundGeo.computeVertexNormals()}
+const ground=new T.Mesh(groundGeo,groundMat);scene.add(ground);let colors=new Float32Array(groundGeo.attributes.position.count*3),gc=new T.Color(),baseHeights=null,baseColors=null
+function paintGround(s){let a=groundGeo.attributes.position;if(!baseHeights){baseHeights=new Float32Array(a.count);baseColors=new Float32Array(a.count*3);for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),h=terrain(x,z),k=zone(x,z);baseHeights[i]=h;gc.set(k==='city'?0x9ba9ba:k==='lake'?0x537c99:h>550?0xd7e6ee:k==='mountain'?0x7a8e91:0x94af9d);gc.multiplyScalar(.91+hash(Math.floor(x/24),Math.floor(z/24),2)*.15);baseColors.set([gc.r,gc.g,gc.b],i*3)}}
+let snowy=!!s?.rules.snow,snow=new T.Color(0xe3e9ed);for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),c=s?.craters?.[Math.round(x/24)+','+Math.round(z/24)]||0;a.setY(i,Math.max(-500,baseHeights[i]-c)-.045);let b=i*3;if(snowy&&zone(x,z)!=='lake'){colors[b]=snow.r;colors[b+1]=snow.g;colors[b+2]=snow.b}else{colors[b]=baseColors[b];colors[b+1]=baseColors[b+1];colors[b+2]=baseColors[b+2]}}
+a.needsUpdate=true;if(!groundGeo.getAttribute('color'))groundGeo.setAttribute('color',new T.BufferAttribute(colors,3));else groundGeo.attributes.color.needsUpdate=true;groundGeo.computeVertexNormals()}
 paintGround(null)
 const roadMat=new T.MeshLambertMaterial({map:street}),roads=new T.InstancedMesh(box,roadMat,1200);scene.add(roads);roads.count=0;roads.frustumCulled=false
 const lake=mesh(scene,new T.MeshPhongMaterial({color:0x5c9fca,transparent:true,opacity:.7,shininess:90}),-1100,-.15,-1920,1520,.1,1210,new T.CylinderGeometry(.5,.5,1,80))
@@ -85,15 +88,15 @@ let p=s.players[id]||{x:0,y:0,z:0};town(p,s);objects(s,p);caveGroup.visible=p.y<
 sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xa6d7ff);scene.fog.color.copy(sky);hemi.intensity=p.y< -450?.8:1.8;scene.fog.density=p.y< -450?.0035:.00048;sun.intensity=p.y< -450?.65:s.rules.night?.22:2.35
 for(let k in people)if(!s.players[k]||people[k].key!==JSON.stringify(s.players[k].look)){people[k].label?.remove();scene.remove(people[k].root);delete people[k]}
 for(let q of Object.values(s.players)){let a=people[q.id]??=avatar(q.look),{root,g,legs,arms,tail,mouth}=a
-a.pid=q.id;root.visible=!q.dead&&!edit;let delta=root.position.distanceTo(new T.Vector3(q.x,q.y,q.z));if(delta>40||!a.placed){root.position.set(q.x,q.y,q.z);a.placed=true}else root.position.lerp(new T.Vector3(q.x,q.y,q.z),Math.min(1,dt*22));root.rotation.y=Math.PI-q.yaw
+a.pid=q.id;root.visible=!q.dead&&!edit;let delta=root.position.distanceTo(new T.Vector3(q.x,q.y,q.z));if(delta>40||!a.placed){root.position.set(q.x,q.y,q.z);a.placed=true}else root.position.lerp(new T.Vector3(q.x,q.y,q.z),Math.min(1,dt*22));root.rotation.y=Math.PI-q.yaw;attachImported(a,q.look.model,!!renderer.isWebGLRenderer)
 let walk=q.move?Math.sin(s.time*(q.move>20?17:10))*(q.move>20?.92:.54):0,hit=q.anim?Math.sin(Math.min(1,q.anim/.38)*Math.PI):0
 g.rotation.x=q.grabbedBy?-.65:q.stun?-.72*Math.min(1,Math.hypot(q.vx,q.vz)/35):q.pose==='寝る'?1.57:q.move>20?.22:0;g.rotation.y=q.anim&&q.act==='殴る'?Math.sin(hit)*.32:0;g.rotation.z=q.stun?Math.sin(s.time*9)*.25:0
 g.position.y=q.pose==='座る'?.28:q.pose==='寝る'?.24:.84+Math.abs(walk)*.07
 legs[0].rotation.x=q.pose==='座る'?-1.4:walk;legs[1].rotation.x=q.pose==='座る'?-1.4:-walk-(q.act==='蹴る'?hit*1.65:0)
 arms[0].rotation.x=q.guard?-2.3:-walk;arms[1].rotation.x=q.guard?-2.3:q.pose==='手を振る'?-2.7:walk-hit*1.8
-if(a.elbows){a.elbows[0].rotation.x=q.guard?-1.4:q.holding?-1.0:Math.max(0,-walk)*.9;a.elbows[1].rotation.x=q.guard?-1.4:q.anim&&q.act==='殴る'?-.28:Math.max(0,walk)*.9;a.knees[0].rotation.x=q.pose==='座る'?1.4:Math.max(0,walk)*.8;a.knees[1].rotation.x=q.pose==='座る'?1.4:Math.max(0,-walk)*.8}if(q.holding){arms[0].rotation.x=arms[1].rotation.x=-1.4}if(!a.shield){a.shield=mesh(root,shieldMat,0,.95,0,2.5,2.5,2.5,ball)}a.shield.visible=!!q.shield;tail.rotation.x=.12+Math.abs(walk)*.45+(q.impact?Math.min(1.2,Math.hypot(q.vx,q.vz)*.01):0);if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
+animateImported(a,q,dt,walk,hit);if(a.elbows){a.elbows[0].rotation.x=q.guard?-1.4:q.holding?-1.0:Math.max(0,-walk)*.9;a.elbows[1].rotation.x=q.guard?-1.4:q.anim&&q.act==='殴る'?-.28:Math.max(0,walk)*.9;a.knees[0].rotation.x=q.pose==='座る'?1.4:Math.max(0,walk)*.8;a.knees[1].rotation.x=q.pose==='座る'?1.4:Math.max(0,-walk)*.8}if(q.holding){arms[0].rotation.x=arms[1].rotation.x=-1.4}if(!a.shield){a.shield=mesh(root,shieldMat,0,.95,0,2.5,2.5,2.5,ball)}a.shield.visible=!!q.shield;tail.rotation.x=.12+Math.abs(walk)*.45+(q.impact?Math.min(1.2,Math.hypot(q.vx,q.vz)*.01):0);if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
 if(edit){if(previewKey!==JSON.stringify(edit)){if(preview)scene.remove(preview.root);preview=avatar(edit);previewKey=preview.key}
-preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,.95,2.65);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
+attachImported(preview,edit.model,!!renderer.isWebGLRenderer);preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,.95,2.65);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
 else{if(preview)preview.root.visible=false;cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=firstPerson?.1:cameraDistance
 for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(b){l=k-.2;break}}
 let offset=Math.min(.78,l*.2);cam.position.set(p.x-x*l-z*offset,p.y+1.4+pitch*l,p.z-z*l+x*offset);cam.lookAt(p.x+x*2-z*offset,p.y+1.1-pitch*2,p.z+z*2+x*offset);if(l<1&&people[id]){people[id].root.visible=false;cam.position.set(p.x,p.y+1.56,p.z);cam.lookAt(p.x+x*Math.cos(pitch)*10,p.y+1.56-Math.sin(pitch)*10,p.z+z*Math.cos(pitch)*10)}}
@@ -107,14 +110,15 @@ renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(
 function software(canvas){
 const ctx=canvas.getContext('2d'),v=new T.Vector3();let lastDraw=0
 return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render(_scene,_cam,s){
-if(performance.now()-lastDraw<32)return;lastDraw=performance.now();const w=canvas.width,h=canvas.height;cam.updateMatrixWorld();scene.updateMatrixWorld()
+if(performance.now()-lastDraw<(Object.keys(people).length>4?47:32))return;lastDraw=performance.now();const w=canvas.width,h=canvas.height;cam.updateMatrixWorld();scene.updateMatrixWorld()
 const focal=h*.5/Math.tan(cam.fov*Math.PI/360),cx=w*(cam.view?.enabled?.27:.5)
 let queue=[]
 function project(x,y,z){v.set(x,y,z).applyMatrix4(cam.matrixWorldInverse);let k=focal/-v.z;return [cx+v.x*k,h*.5-v.y*k,k,-v.z]}
 let horizon=clampH(h/2+focal*cam.matrixWorldInverse.elements[6]/cam.matrixWorldInverse.elements[5]);function clampH(x){return Math.max(0,Math.min(h,x))};let bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,sky.getStyle());bg.addColorStop(.42,s.rules.night?'#252d4d':cam.position.y<-450?'#333a43':'#fcdac1');bg.addColorStop(.43,s.rules.night?'#30394b':'#b7c5d5');bg.addColorStop(1,'#55647b');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);ctx.fillStyle='#53657b';ctx.fillRect(0,horizon,w,h)
 function poly(a,col){if(a.some(p=>p[3]<.08))return;ctx.fillStyle=col;ctx.beginPath();for(let p of a)ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.fill()}
 let X=Math.round(cam.position.x/48)*48,Z=Math.round(cam.position.z/48)*48
-if(cam.position.y>=-450)for(let x=X-240;x<=X+240;x+=48)for(let z=Z-240;z<=Z+240;z+=48){let pts=[[6,6],[42,6],[42,42],[6,42]].map(([a,b])=>project(x+a,terrain(x+a,z+b,s),z+b));poly(pts,s.rules.snow?'#e6edf4':zone(x,z)==='city'?'#c5c9cb':zone(x,z)==='lake'?'#6b9cbc':'#91ad91')
+if(cam.position.y>120){let step=Math.max(48,Math.min(576,Math.round(cam.position.y/300)*48)),range=Math.min(5000,Math.max(360,cam.position.y*1.6));let tiles=[];for(let x=Math.floor((X-range)/step)*step;x<X+range;x+=step)for(let z=Math.floor((Z-range)/step)*step;z<Z+range;z+=step){if(Math.abs(x)>5000||Math.abs(z)>5000)continue;let a=[[0,0],[step,0],[step,step],[0,step]].map(([dx,dz])=>project(x+dx,terrain(x+dx,z+dz,s),z+dz));if(a.some(p=>p[3]<.08))continue;let k=zone(x,z),y=terrain(x,z,s);tiles.push([a,a.reduce((n,p)=>n+p[3],0)/4,k==='lake'?'#5b91af':s.rules.snow?'#d9e3e8':k==='city'?'#a8b0b8':y>550?'#b6c6c5':'#738e72'])}tiles.sort((a,b)=>b[1]-a[1]);for(let [a,_,c] of tiles)poly(a,c)}
+if(cam.position.y>=-450&&cam.position.y<=120)for(let x=X-240;x<=X+240;x+=48)for(let z=Z-240;z<=Z+240;z+=48){let pts=[[6,6],[42,6],[42,42],[6,42]].map(([a,b])=>project(x+a,terrain(x+a,z+b,s),z+b));poly(pts,s.rules.snow?'#e6edf4':zone(x,z)==='city'?'#c5c9cb':zone(x,z)==='lake'?'#6b9cbc':'#91ad91')
 if(zone(x,z)==='city')for(let i=0;i<48;i+=8)for(let r of [0,1])poly([[i,0],[i+4,0],[i+4,.15],[i,.15]].map(([a,b])=>project(x+(r?a:b),0,z+(r?b:a))),'#ffdf98')}
 for(let n=0;n<buildings.count;n++){let a=buildings.instanceMatrix.array,i=n*16,x=a[i+12],z=a[i+14],y=a[i+5],bottom=a[i+13]-y/2,b=a[i]/2,bd=a[i+10]/2,p=project(x,bottom,z);if(p[3]<0||p[3]>290||p[0]+b*p[2]*2<0||p[0]-b*p[2]*2>w)continue
 queue.push([p[3],()=>{let corners=[[-b,-bd],[b,-bd],[b,bd],[-b,bd]]

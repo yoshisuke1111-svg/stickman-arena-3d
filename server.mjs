@@ -3,14 +3,16 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {WebSocketServer} from 'ws'
+import {MAX_MODEL,inspectModel} from './model-format.mjs'
 import {initial,player,spawn,attack,tick,block,clamp,dist,powers,terrain} from './sim.mjs'
 const roomMap=new Map(),maxRooms=24,httpSessions=new Map();let lastSourceCheck=0
 const server=http.createServer((req,res)=>{
 const path=new URL(req.url,'http://local').pathname
 if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin')}
-if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
-if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
+if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
+if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
 
+if(path.startsWith('/api/avatar/'))return avatarApi(req,res,path);
 if(path.startsWith('/api/'))return httpApi(req,res,path);
 if(path==='/healthz'){res.writeHead(200);return res.end('ok')}
 let f={'/':'index.html','/main.js':'main.js','/cover.webp':'cover.webp'}[path]
@@ -36,7 +38,7 @@ function connectRoom(sock,req){
 let url=new URL(req.url,'http://local'),[,type,code]=url.pathname.split('/')
 if(!/^[A-Z2-9]{8}$/.test(code)||!['host','join','resume'].includes(type))return sock.close(1008)
 let r=roomMap.get(code),id=crypto.randomUUID(),resume=crypto.randomBytes(24).toString('base64url')
-if(type==='host'){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),host:id,empty:0};roomMap.set(code,r)}
+if(type==='host'){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:id,empty:0};roomMap.set(code,r)}
 if(!r||r.clients.size>=9)return sock.close(1008)
 if(type==='resume'){resume=url.searchParams.get('token')||'';id=r.tokens.get(resume);let old=r.dormant.get(id);if(!id||!old||old.until<Date.now()||r.clients.has(id))return sock.close(1008);r.s.players[id]=old.player;r.dormant.delete(id);if(!r.clients.size)r.host=id}
 else r.tokens.set(resume,id)
@@ -46,18 +48,31 @@ try{let d=JSON.parse(raw);if(!d||typeof d!=='object')return;let p=r.s.players[id
 if(d.join){if(!p){p=r.s.players[id]=player(id,appearance(d.join));if(id===r.host)rules(r.s,d.rules)}return}
 if(!p)return
 if(d.leave){explicit=true;sock.close();return}
-if(d.look)p.look=appearance(d.look)
+if(d.look){let model=p.look.model;p.look=appearance(d.look);if(model)p.look.model=model}
+if(d.removeModel&&p.look.model){r.models.delete(p.look.model);delete p.look.model}
 if(d.u){r.inputs[id]=input(d.u);r.inputs[id].last=Date.now()}
 if(typeof d.attack==='string'){if(r.inputs[id]){p.yaw=r.inputs[id].yaw;p.pitch=r.inputs[id].pitch}attack(r.s,p,d.attack)}
 if(d.admin&&r.host===id)admin(r,d.admin)
 if(typeof d.chat==='string'&&d.chat.trim()&&Date.now()-(p.lastChat||0)>500){p.lastChat=Date.now();let m={id:crypto.randomUUID(),from:p.look.name,text:d.chat.trim().slice(0,140)};r.s.chat.push(m);if(r.s.chat.length>30)r.s.chat.shift()}
 if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){p.talk=Number.isFinite(d.level)?clamp(d.level,0,1):.3;for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
 }catch{}})
-sock.on('close',()=>{if(r.clients.get(id)!==sock)return;r.clients.delete(id);let p=r.s.players[id];if(p&&!explicit){p.mic=false;p.talk=0;p.vx=p.vy=p.vz=0;p.holding='';p.grabbedBy='';r.dormant.set(id,{player:p,until:Date.now()+90000})}else r.tokens.delete(resume);delete r.s.players[id];delete r.inputs[id];if(!r.clients.size){r.empty=Date.now();if(explicit&&!r.dormant.size)roomMap.delete(code)}else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
+sock.on('close',()=>{if(r.clients.get(id)!==sock)return;r.clients.delete(id);let p=r.s.players[id];if(p&&!explicit){p.mic=false;p.talk=0;p.vx=p.vy=p.vz=0;p.holding='';p.grabbedBy='';r.dormant.set(id,{player:p,until:Date.now()+90000})}else{r.tokens.delete(resume);if(p?.look.model)r.models.delete(p.look.model)}delete r.s.players[id];delete r.inputs[id];if(!r.clients.size){r.empty=Date.now();if(explicit&&!r.dormant.size)roomMap.delete(code)}else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
 
 }
 ws.on('connection',connectRoom)
 // HTTP fallback for networks blocking WebSocket upgrades. Bearer tokens are random and scoped to a single room participant.
+function avatarApi(req,res,path){
+let origin=req.headers.origin;if(['https://nenmatsu-2026.onrender.com','https://nenmatsu-2026-online.onrender.com'].includes(origin)){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Allow-Methods','POST, GET, OPTIONS');res.setHeader('Vary','Origin')}
+if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+let [,api,name,code,key]=path.split('/'),r=roomMap.get(code),token=(req.headers.authorization||'').replace(/^Bearer /,''),id=r?.tokens.get(token),p=id&&r?.s.players[id]
+let fail=(status,error)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify({error}))}
+if(!r||!p||!r.clients.has(id))return fail(401,'部屋の参加者のみ使えます')
+if(req.method==='GET'&&key){let m=r.models.get(key);if(!m)return fail(404,'モデルがありません');res.writeHead(200,{'Content-Type':'model/gltf-binary','Cache-Control':'private, max-age=300'});return res.end(m)}
+if(req.method!=='POST'||key)return fail(405,'method')
+if(Date.now()-(p.modelUpload||0)<2500)return fail(429,'少し待ってから再試行してください');p.modelUpload=Date.now()
+let n=0,chunks=[];req.on('data',c=>{n+=c.length;if(n<=MAX_MODEL)chunks.push(c)});req.on('end',()=>{try{if(n>MAX_MODEL)throw Error('1.5MB以内にしてください');let buf=Buffer.concat(chunks);inspectModel(buf);let total=0;for(let r of roomMap.values())for(let b of r.models.values())total+=b.length;let old=p.look.model?r.models.get(p.look.model):null;if(total-(old?.length||0)+buf.length>20*1024*1024)throw Error('無料サーバーのモデル容量上限です')
+if(p.look.model)r.models.delete(p.look.model);let key=crypto.randomBytes(16).toString('hex');r.models.set(key,buf);p.look.model=key;res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({key}))}catch(e){fail(400,String(e.message).slice(0,120))}})
+}
 function httpApi(req,res,path){
 const origin=req.headers.origin
 if(origin==='https://nenmatsu-2026.onrender.com'||origin==='https://nenmatsu-2026-online.onrender.com'){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');res.setHeader('Vary','Origin')}
@@ -84,7 +99,7 @@ for(let a of (Array.isArray(d.messages)?d.messages:[]).slice(0,24))session.sock.
 reply(200,{events:session.take()})
 }catch{reply(400,{error:'invalid JSON'})}})
 }
-setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close();for(let [code,r] of roomMap){for(let [id,d] of r.dormant)if(d.until<Date.now()){r.dormant.delete(id);for(let [k,v] of r.tokens)if(v===id)r.tokens.delete(k)}if(!r.clients.size&&r.empty&&Date.now()-r.empty>90000)roomMap.delete(code)}},5000)
+setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close();for(let [code,r] of roomMap){for(let [id,d] of r.dormant)if(d.until<Date.now()){r.dormant.delete(id);if(d.player?.look.model)r.models.delete(d.player.look.model);for(let [k,v] of r.tokens)if(v===id)r.tokens.delete(k)}if(!r.clients.size&&r.empty&&Date.now()-r.empty>90000)roomMap.delete(code)}},5000)
 let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size)continue;for(let [id,u] of Object.entries(r.inputs))if(Date.now()-u.last>2000)r.inputs[id]={yaw:u.yaw,pitch:u.pitch,near:u.near,last:Date.now()};tick(r.s,r.inputs,1/30);if(seq%2===0){let packet=JSON.stringify({state:r.s});for(let c of r.clients.values())if(c.readyState===1&&c.bufferedAmount<262144)c.send(packet)}}seq++},1000/30)
 setInterval(()=>{for(let c of ws.clients){if(c.alive===false)c.terminate();else{c.alive=false;c.ping()}}},30000)
 ws.on('connection',c=>{c.alive=true;c.on('pong',()=>c.alive=true)})
