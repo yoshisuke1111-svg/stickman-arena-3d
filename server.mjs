@@ -1,11 +1,17 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
+import {EventEmitter} from 'node:events'
 import {WebSocketServer} from 'ws'
-import {initial,player,spawn,attack,tick,block,clamp,dist,powers} from './sim.mjs'
-const roomMap=new Map(),maxRooms=24
+import {initial,player,spawn,attack,tick,block,clamp,dist,powers,terrain} from './sim.mjs'
+const roomMap=new Map(),maxRooms=24,httpSessions=new Map()
 const server=http.createServer((req,res)=>{
 const path=new URL(req.url,'http://local').pathname
+if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin')}
+if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
+if(path==='/api/check-source'&&req.method==='POST'){let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
+
+if(path.startsWith('/api/'))return httpApi(req,res,path);
 if(path==='/healthz'){res.writeHead(200);return res.end('ok')}
 let f={'/':'index.html','/main.js':'main.js','/cover.webp':'cover.webp'}[path]
 if(!f){res.writeHead(404);return res.end()}
@@ -17,16 +23,16 @@ const send=(c,data)=>{if(c.readyState===1&&c.bufferedAmount<262144)c.send(JSON.s
 const defaults={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0}
 const ranges={style:[0,19],outfit:[0,19],width:[.75,1.25],height:[.75,1.25],face:[0,9],eyes:[0,4],brow:[0,4],hairLength:[.5,1.7],lower:[0,5],shoe:[0,4],body:[0,9],accessory:[0,5]}
 function appearance(a={}){let b={...defaults};for(let k of Object.keys(b)){let v=a[k];if(k==='name')b[k]=String(v||'名無し').slice(0,12);else if(ranges[k]&&Number.isFinite(v))b[k]=clamp(v,...ranges[k]);else if(typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v))b[k]=v}return b}
-const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,60],uses:[1,99],delay:[1,600],respawn:[1,60],range:[2,500],night:[0,1]}
+const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,60],uses:[1,99],delay:[1,600],respawn:[1,60],range:[2,500],night:[0,1],snow:[0,1]}
 function rules(s,p){if(!p||typeof p!=='object')return;for(let [k,b] of Object.entries(ruleBounds))if(Number.isFinite(p[k]))s.rules[k]=clamp(p[k],...b)}
 function input(d={}){let u={};for(let k of ['x','z','yaw'])u[k]=Number.isFinite(d[k])?clamp(d[k],k==='yaw'?-1e7:-1,k==='yaw'?1e7:1):0;for(let k of ['fast','guard','jump','recover','near','mic','auto','follow','aim','counter','autoGuard'])u[k]=!!d[k];u.pose=['座る','寝る','手を振る'].includes(d.pose)?d.pose:'';u.target=typeof d.target==='string'?d.target.slice(0,50):'';return u}
 function admin(r,d){const s=r.s;if(d.rules)rules(s,d.rules)
-if(d.fix){s.broken={};s.taken={};s.damage={};s.craters={}}
-if(d.load&&typeof d.load==='object'){let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);rules(s,d.load.rules)}
+if(d.fix){s.broken={};s.taken={};s.damage={};s.collapsed={};s.craters={}}
+if(d.load&&typeof d.load==='object'){let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,5000).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
 if(Array.isArray(d.ids)){let i=0;for(let id of d.ids.slice(0,9)){let p=s.players[id];if(!p)continue
-if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=block(s,x,z)?.h||0;i++}
+if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=block(s,x,z)?.h??terrain(x,z,s);i++}
 if(d.recover)p.hp=100;if(d.power&&powers.includes(d.power))p.bag[d.power]=(p.bag[d.power]||0)+5}}}
-ws.on('connection',(sock,req)=>{
+function connectRoom(sock,req){
 let [,type,code]=req.url.split('/')
 if(!/^[A-Z2-9]{8}$/.test(code)||!['host','join'].includes(type))return sock.close(1008)
 let r=roomMap.get(code),id=crypto.randomUUID()
@@ -44,7 +50,36 @@ if(d.admin&&r.host===id)admin(r,d.admin)
 if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
 }catch{}})
 sock.on('close',()=>{r.clients.delete(id);delete r.s.players[id];delete r.inputs[id];if(!r.clients.size)roomMap.delete(code);else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
-})
+}
+ws.on('connection',connectRoom)
+// HTTP fallback for networks blocking WebSocket upgrades. Bearer tokens are random and scoped to a single room participant.
+function httpApi(req,res,path){
+const origin=req.headers.origin
+if(origin==='https://nenmatsu-2026.onrender.com'||origin==='https://nenmatsu-2026-online.onrender.com'){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');res.setHeader('Vary','Origin')}
+res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+function reply(code,data){res.writeHead(code);res.end(JSON.stringify(data))}
+if(req.method!=='POST')return reply(405,{error:'method'})
+let n=0,buf=[];req.on('data',b=>{if((n+=b.length)>262144)req.destroy();else buf.push(b)})
+req.on('end',()=>{try{
+let d=JSON.parse(Buffer.concat(buf).toString()||'{}')
+if(path==='/api/connect'){
+if(httpSessions.size>=216||!['host','join'].includes(d.type)||! /^[A-Z2-9]{8}$/.test(d.code))return reply(400,{error:'invalid room'})
+let token=crypto.randomBytes(24).toString('base64url'),sock=new EventEmitter(),events=[],state=null,closed=false
+sock.readyState=1;sock.bufferedAmount=0;sock.send=raw=>{let v=JSON.parse(raw);if(v.state)state=v;else {events.push(v);if(events.length>50)events.shift()}}
+sock.close=()=>{if(closed)return;closed=true;sock.readyState=3;sock.emit('close');httpSessions.delete(token)}
+connectRoom(sock,{url:'/'+d.type+'/'+d.code})
+if(closed)return reply(404,{error:'部屋が見つからないか満員です'})
+let session={sock,t:Date.now(),take(){let a=events.splice(0);if(state)a.push(state);state=null;return a}};httpSessions.set(token,session)
+return reply(200,{token,events:session.take()})
+}
+let token=(req.headers.authorization||'').replace(/^Bearer /,'');let session=httpSessions.get(token);if(!session)return reply(401,{error:'session ended'});session.t=Date.now()
+if(path==='/api/leave'){session.sock.close();return reply(200,{events:[]})}
+if(path!=='/api/poll')return reply(404,{error:'path'})
+for(let a of (Array.isArray(d.messages)?d.messages:[]).slice(0,24))session.sock.emit('message',Buffer.from(JSON.stringify(a)),false)
+reply(200,{events:session.take()})
+}catch{reply(400,{error:'invalid JSON'})}})
+}
+setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close()},5000)
 let seq=0;setInterval(()=>{for(let r of roomMap.values()){tick(r.s,r.inputs,1/30);if(seq%2===0)for(let c of r.clients.values())send(c,{state:r.s})}seq++},1000/30)
 setInterval(()=>{for(let c of ws.clients){if(c.alive===false)c.terminate();else{c.alive=false;c.ping()}}},30000)
 ws.on('connection',c=>{c.alive=true;c.on('pong',()=>c.alive=true)})

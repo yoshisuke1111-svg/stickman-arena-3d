@@ -1,24 +1,27 @@
+import {hairNames,clothesNames,faceNames,lowerNames,shoes,accessories} from './avatar.js'
 import {createVoice} from './voice.js'
-import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers} from './sim.mjs'
+import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,terrain,zone} from './sim.mjs'
 import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 let s=initial(),id='solo',code='',host=true,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.32,mode=1,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
-let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
+let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
 function msg(x){clearTimeout(timer);$('msg').textContent=x;timer=setTimeout(()=>$('msg').textContent='',2800)}
 function modal(t,html){$('title').textContent=t;$('body').innerHTML=html;$('err').textContent='';panel.showModal()}
 on('close',()=>panel.close());panel.onclose=()=>{editing=false;panel.className='';$('home').hidden=started;keys={};sx=sz=0}
 function save(){localStorage.setItem('winter.look',JSON.stringify(look))}
 on('custom',()=>{editing=true;$('home').hidden=true;panel.className='avatar'
-modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+['髪型','服装'].map((l,i)=>'<label>'+l+'<select id="'+(i?'outfit':'style')+'">'+(i?['ジャケット','スカート','コート']:['ショート','ポニーテール','ツインテール','ロング']).map((v,j)=>'<option value="'+j+'">'+v+'</option>').join('')+'</select></label>').join('')+Object.entries({hair:'髪',eye:'瞳',skin:'肌',coat:'上着',pants:'ボトム',trim:'マフラー',width:'肩幅',height:'身長'}).map(([k,l])=>'<label>'+l+'<input id="'+k+'" type="'+(typeof look[k]==='number'?'range" min=".75" max="1.25" step=".01':'color')+'" value="'+look[k]+'"></label>').join('')+'<button class="main" id="done">決定</button>')
-for(let k in look){$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
-on('done',()=>panel.close())})
+const select=(k,l,options)=>'<label>'+l+'<select id="'+k+'">'+options.map((v,j)=>'<option value="'+j+'">'+v+'</option>').join('')+'</select></label>'
+const field=(k,l,min,max,step)=>'<label>'+l+'<input id="'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+look[k]+'"></label>'
+modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(look.name)+'"></label>'+select('face','顔の輪郭',faceNames)+select('body','体格',['標準','細身','がっしり','小柄','大柄','長身','華奢','広い肩','すらっと','中肉'])+select('style','髪型',hairNames)+field('hairLength','髪の長さ',.5,1.7,.01)+select('outfit','上着',clothesNames)+select('lower','ボトム',lowerNames)+select('shoe','靴',shoes)+select('accessory','小物',accessories)+field('eyes','目の形',0,4,1)+field('brow','眉',0,4,1)+Object.entries({hair:'髪色',eye:'瞳色',skin:'肌',coat:'上着色',pants:'ボトム色',trim:'小物色'}).map(([k,l])=>'<label>'+l+'<input id="'+k+'" type="color" value="'+look[k]+'"></label>').join('')+field('width','肩幅',.75,1.25,.01)+field('height','身長',.75,1.25,.01)+'<button class="main" id="done">決定</button>')
+for(let k in look){if(!$(k))continue;$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
+on('done',()=>{if(online)socket.send(JSON.stringify({look}));else if(started)s.players[id].look={...look};panel.close()})})
 on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出しても他の参加者が世界管理を引き継ぎます。</p>'))
 function begin(){started=true;panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('invite').hidden=!code;$('mic').hidden=$('voice').hidden=!code}
 function add(pid,a){let p=player(pid,a);s.players[pid]=p;if(pid===id)spawn(p,0,0);else{let me=s.players[id];spawn(p,me.x+Math.random()*4-2,me.z-2);if(block(s,p.x,p.z))spawn(p)}}
 on('solo',()=>{host=true;code='';id='solo';add(id,look);add('bot',{...look,name:'練習相手',coat:'#3158aa',hair:'#f9f5ee',style:0});spawn(s.players.bot,0,-1.26);begin();msg('正面の練習相手を殴ってみよう')})
 function connect(create){modal(create?'部屋をつくる':'部屋に入る','<label>名前<input id="nick" maxlength="12" value="'+esc(look.name)+'"></label>'+(create?'':'<label>部屋コード<input id="code" maxlength="8" value="'+esc(location.hash.slice(1,9))+'"></label>')+'<button id="go" class="main">'+(create?'作成':'参加')+'</button>')
-on('go',()=>{look.name=$('nick').value.trim()||'名無し';save();host=create;code=create?Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join(''):$('code').value.toUpperCase().trim()
+on('go',()=>{voiceKit.enable().catch(()=>{});look.name=$('nick').value.trim()||'名無し';save();host=create;code=create?Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join(''):$('code').value.toUpperCase().trim()
 if(!/^[A-Z2-9]{8}$/.test(code))return $('err').textContent='8文字の部屋コードを入力'
 $('go').disabled=true;$('err').textContent='接続中…';return onlineConnect(create)})}
 on('create',()=>connect(true));on('join',()=>connect(false))
@@ -41,30 +44,30 @@ $('view').onlostpointercapture=()=>drag=null
 window.onkeydown=e=>{if(panel.open||!started)return;keys[e.code]=true;if(!e.repeat){let a=({KeyJ:'殴る',KeyK:'蹴る',KeyL:'投げ'})[e.code]||Object.keys(s.players[id].bag)[Number(e.key)-1];if(a)hit(a)}}
 window.onkeyup=e=>keys[e.code]=false;window.onblur=()=>{keys={};sx=sz=0;held='';guard=jump=false}
 function input(){let x=sx+(+!!keys.KeyD)-(+!!keys.KeyA),z=sz+(+!!keys.KeyS)-(+!!keys.KeyW),l=Math.max(1,Math.hypot(x,z)),c=Math.cos(yaw),b=Math.sin(yaw)
-if(x||z)pose='';return {x:(x*c-z*b)/l,z:(x*b+z*c)/l,yaw,fast:fast||keys.ShiftLeft,guard:guard||keys.KeyF,jump:jump||keys.Space,recover:guard||keys.KeyF,near,mic,auto:mode===2,pose}}
+if(x||z)pose='';if(autoAim&&target&&s.players[target]&&s.players[id]){let a=s.players[target],b=s.players[id];yaw=Math.atan2(a.x-b.x,b.z-a.z)}return {target,follow:autoFollow,aim:autoAim,autoGuard,x:(x*c-z*b)/l,z:(x*b+z*c)/l,yaw,fast:fast||keys.ShiftLeft,guard:guard||keys.KeyF,jump:jump||keys.Space,recover:guard||keys.KeyF,near,mic,auto:mode===2,pose}}
 on('settings',()=>{modal('設定','<label>攻撃<select id="mode"><option>手動</option><option>長押しで連打</option><option>オート</option></select></label><div class="row">'+['座る','寝る','手を振る'].map(a=>'<button data-pose="'+a+'">'+a+'</button>').join('')+'</div>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<label>'+esc(p.look.name)+'<input type=range min=0 max=1 step=.05 data-vol="'+esc(p.id)+'" value="'+(volumes[p.id]??1)+'"></label>').join('')+'<div class="row"><button id="full">全画面</button><button id="how">遊び方</button><button id="exit">退出</button></div>'+(host?'<button id="dev">開発者画面</button>':''))
 $('mode').selectedIndex=mode;$('mode').onchange=e=>mode=e.target.selectedIndex
 for(let b of document.querySelectorAll('[data-pose]'))b.onclick=()=>{pose=b.dataset.pose;panel.close()}
 for(let v of document.querySelectorAll('[data-vol]'))v.oninput=()=>volumes[v.dataset.vol]=+v.value
-on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('how',()=>$('help').click());on('exit',()=>{if(confirm('退出しますか？'+(host?' 部屋も終了します。':'')))location.reload()});if(host)on('dev',dev)})
-const labels={gravity:'重力',force:'吹っ飛び倍率',speed:'移動速度',uses:'キューブ使用回数',delay:'再出現までの秒数',respawn:'復活までの秒数',range:'声が届く距離',night:'夜（0か1）'}
-const limits=[[2,100],[.1,3],[2,60],[1,99],[1,600],[1,60],[2,500],[0,1]]
-function valid(r){if(!r||Object.keys(r).length!==8)throw Error();Object.keys(labels).forEach((k,i)=>{let v=r[k];if(!Number.isFinite(v)||v<limits[i][0]||v>limits[i][1]||i>=3&&!Number.isInteger(v))throw Error()});return r}
+on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('how',()=>$('help').click());on('exit',()=>{if(confirm('退出しますか？'+(host?' 部屋も終了します。':'')))location.reload()});if(host)on('dev',dev);let change=document.createElement('button');change.textContent='着替える';change.onclick=()=>$('custom').click();$('body').append(change);let auto=document.createElement('div');auto.innerHTML='<label>ロックオン<select id="lock"><option value="">なし</option>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.look.name)+'</option>').join('')+'</select></label><label>自動追尾<input id="af" type="checkbox"></label><label>自動で向く<input id="aa" type="checkbox"></label><label>自動防御<input id="ag" type="checkbox"></label>'; $('body').append(auto);$('lock').value=target;$('lock').onchange=e=>target=e.target.value;for(let [k,v] of [['af',autoFollow],['aa',autoAim],['ag',autoGuard]])$(k).checked=v;$('af').onchange=e=>autoFollow=e.target.checked;$('aa').onchange=e=>autoAim=e.target.checked;$('ag').onchange=e=>autoGuard=e.target.checked})
+const labels={gravity:'重力',force:'吹っ飛び倍率',speed:'移動速度',uses:'キューブ使用回数',delay:'再出現までの秒数',respawn:'復活までの秒数',range:'声が届く距離',night:'夜（0か1）',snow:'降雪（0か1）'}
+const limits=[[2,100],[.1,3],[2,60],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1]]
+function valid(r){if(!r||Object.keys(r).length!==Object.keys(labels).length)throw Error();Object.keys(labels).forEach((k,i)=>{let v=r[k];if(!Number.isFinite(v)||v<limits[i][0]||v>limits[i][1]||i>=3&&!Number.isInteger(v))throw Error()});return r}
 function apply(r){valid(r);if(online)admin({rules:r});let h=JSON.parse(localStorage.getItem('winter.hist')||'[]');h.unshift(s.rules);localStorage.setItem('winter.hist',JSON.stringify(h.slice(0,10)));s.rules=r;localStorage.setItem('winter.rules',JSON.stringify(r))}
 try{s.rules=valid(JSON.parse(localStorage.getItem('winter.rules')))}catch{}
 function dev(){if(!host)return;let h=JSON.parse(localStorage.getItem('winter.hist')||'[]')
-modal('開発者画面','<p>この端末の部屋設定を一括編集</p><textarea id="src" spellcheck="false">'+JSON.stringify(s.rules,null,2)+'</textarea><div class=row><button id="test">検証</button><button id="apply">反映</button><button id="reset">初期値</button></div><div class=row>'+h.map((_,i)=>'<button data-h="'+i+'">'+(i+1)+'回前</button>').join('')+'</div><small>履歴を選び、反映で復元。ゲームのコードは専用ブランチで編集できます。</small><p><a style="color:#aef" href="https://github.com/yoshisuke1111-svg/stickman-arena-3d/tree/nenmatsu-2026" target="_blank" rel="noopener">ソースを開く</a></p>')
+modal('開発者画面','<p>この端末の部屋設定を一括編集</p><textarea id="src" spellcheck="false">'+JSON.stringify(s.rules,null,2)+'</textarea><div class=row><button id="test">検証</button><button id="apply">反映</button><button id="reset">初期値</button></div><div class=row>'+h.map((_,i)=>'<button data-h="'+i+'">'+(i+1)+'回前</button>').join('')+'</div><small>履歴を選び、反映で復元。ゲームのコードは専用ブランチで編集できます。</small><p><a style="color:#aef" href="https://github.com/yoshisuke1111-svg/stickman-arena-3d/tree/nenmatsu-2026" target="_blank" rel="noopener">ソースを開く</a></p><button id="sourceEditor">コードの貼り替え・検証</button>')
 for(let n of ['test','apply'])on(n,()=>{try{let r=valid(JSON.parse($('src').value));if(n==='apply')apply(r);$('err').textContent=n==='test'?'設定は有効です':'反映しました'}catch{$('err').textContent='JSONの形式、項目、数値の範囲を確認してください'}})
-on('reset',()=>$('src').value=JSON.stringify(initial().rules,null,2));for(let b of document.querySelectorAll('[data-h]'))b.onclick=()=>$('src').value=JSON.stringify(h[b.dataset.h],null,2)}
-let targetX=0,targetZ=0,zoom=10000
-function map(){if(!$('map'))return;let me=s.players[id],ox=zoom===10000?0:me.x,oz=zoom===10000?0:me.z
+on('sourceEditor',sourceEditor);on('reset',()=>$('src').value=JSON.stringify(initial().rules,null,2));for(let b of document.querySelectorAll('[data-h]'))b.onclick=()=>$('src').value=JSON.stringify(h[b.dataset.h],null,2)}
+let targetX=0,targetZ=0,zoom=10000,mapTexture=''
+function map(){if(!$('map'))return;let me=s.players[id];if(!me)return;let ox=zoom===10000?0:me.x,oz=zoom===10000?0:me.z;let c=document.createElement('canvas');c.width=100;c.height=100;let ctx=c.getContext('2d');for(let x=0;x<100;x++)for(let z=0;z<100;z++){let wx=ox+(x/100-.5)*zoom,wz=oz+(z/100-.5)*zoom,h=terrain(wx,wz),k=zone(wx,wz);ctx.fillStyle=k==='city'?'#9ba5b1':k==='lake'?'#3c7d9c':h>600?'#dae2e9':k==='mountain'?'#718091':'#537a65';ctx.fillRect(x,z,1,1)}$('map').style.backgroundImage='url('+c.toDataURL()+')';$('map').style.backgroundSize='100% 100%'
 $('map').innerHTML=[...Object.values(s.players),{x:targetX,z:targetZ}].map(p=>'<b style="left:'+((p.x-ox)/zoom*100+50)+'%;top:'+((p.z-oz)/zoom*100+50)+'%">'+(p.look?'● '+esc(p.look.name):'✕')+'</b>').join('')
 $('map').onclick=e=>{let r=$('map').getBoundingClientRect();targetX=Math.round(ox+zoom*((e.clientX-r.x)/r.width-.5));targetZ=Math.round(oz+zoom*((e.clientY-r.y)/r.height-.5));map()}}
 on('world',()=>{if(!host)return;let me=s.players[id];targetX=me.x;targetZ=me.z
-modal('世界管理','<div id="map"></div><div class=row><button id="zoom">全域／周辺</button><button id="here">自分の位置</button></div>'+Object.values(s.players).map(p=>'<label>'+esc(p.look.name)+'<input type=checkbox checked data-p="'+esc(p.id)+'"></label>').join('')+'<div class=row><button id="gather" class="main">選択した人を集合</button><button id="scatter">ランダム復活</button></div><div class=row><button id="fix">全体修復</button><button id="save">世界を保存</button><button id="load">復元</button></div>'+Object.entries(labels).map(([k,v],i)=>'<label>'+v+'<input id="r'+k+'" type=number min="'+limits[i][0]+'" max="'+limits[i][1]+'" step="any" value="'+s.rules[k]+'"></label>').join('')+'<button id="update">設定を反映</button>')
-map();on('zoom',()=>{zoom=zoom===10000?240:10000;map()});on('here',()=>{targetX=me.x;targetZ=me.z;map()})
-for(let n of ['gather','scatter'])on(n,()=>{if(online){admin({ids:[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p),gather:n==='gather',scatter:n==='scatter',x:targetX,z:targetZ});panel.close();return}let j=0;for(let b of document.querySelectorAll('[data-p]:checked')){let p=s.players[b.dataset.p];if(!p)continue;if(n==='scatter')spawn(p);else{let x=clamp(targetX+2*(j%3-1),-4999,4999),z=clamp(targetZ+2*Math.floor(j/3),-4999,4999);spawn(p,x,z);p.y=block(s,x,z)?.h||0;j++}}panel.close()})
-on('fix',()=>{if(online)admin({fix:true});s.broken={};s.taken={};panel.close()});on('save',()=>{localStorage.setItem('winter.save',JSON.stringify({broken:s.broken,rules:s.rules}));$('err').textContent='破壊状態と設定をこの端末に保存しました'});on('load',()=>{let r=JSON.parse(localStorage.getItem('winter.save'));if(!r)return $('err').textContent='保存なし';if(online)admin({load:r});s.broken=r.broken;apply(r.rules);panel.close()})
+modal('世界管理','<div id="map"></div><div class=row><button id="zoom">全域／周辺</button><button id="here">自分の位置</button><button id="pit">地下谷</button></div>'+Object.values(s.players).map(p=>'<label>'+esc(p.look.name)+'<input type=checkbox checked data-p="'+esc(p.id)+'"></label>').join('')+'<div class=row><button id="gather" class="main">選択した人を集合</button><button id="scatter">ランダム復活</button><button id="heal">回復</button></div><div class=row><button id="fix">全体修復</button><button id="save">世界を保存</button><button id="load">復元</button></div>'+Object.entries(labels).map(([k,v],i)=>'<label>'+v+'<input id="r'+k+'" type=number min="'+limits[i][0]+'" max="'+limits[i][1]+'" step="any" value="'+s.rules[k]+'"></label>').join('')+'<button id="update">設定を反映</button>')
+map();on('pit',()=>{targetX=-1248;targetZ=-768;msg('地下谷を選択しました');map()});on('zoom',()=>{zoom=zoom===10000?240:10000;map()});on('here',()=>{targetX=me.x;targetZ=me.z;map()})
+for(let n of ['gather','scatter'])on(n,()=>{if(online){admin({ids:[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p),gather:n==='gather',scatter:n==='scatter',x:targetX,z:targetZ});panel.close();return}let j=0;for(let b of document.querySelectorAll('[data-p]:checked')){let p=s.players[b.dataset.p];if(!p)continue;if(n==='scatter')spawn(p);else{let x=clamp(targetX+2*(j%3-1),-4999,4999),z=clamp(targetZ+2*Math.floor(j/3),-4999,4999);spawn(p,x,z);p.y=block(s,x,z)?.h??terrain(x,z,s);j++}}panel.close()})
+on('heal',()=>{let ids=[...document.querySelectorAll('[data-p]:checked')].map(b=>b.dataset.p);if(online)admin({recover:true,ids});else for(let k of ids)if(s.players[k])s.players[k].hp=100;panel.close()});on('fix',()=>{if(online)admin({fix:true});s.broken={};s.collapsed={};s.craters={};s.taken={};panel.close()});on('save',()=>{localStorage.setItem('winter.save',JSON.stringify({broken:s.broken,craters:s.craters,rules:s.rules}));$('err').textContent='破壊状態と設定をこの端末に保存しました'});on('load',()=>{let r=JSON.parse(localStorage.getItem('winter.save'));if(!r)return $('err').textContent='保存なし';if(online)admin({load:r});s.broken=r.broken;s.craters=r.craters||{};apply(r.rules);panel.close()})
 on('update',()=>{try{apply(Object.fromEntries(Object.keys(labels).map(k=>[k,+$('r'+k).value])));panel.close()}catch{$('err').textContent='設定値が範囲外です'}})})
 setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u}));}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
 if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
@@ -82,15 +85,41 @@ requestAnimationFrame(frame);if(location.hash.length===9)$('join').click()
 function admin(a){if(online&&host&&socket?.readyState===1)socket.send(JSON.stringify({admin:a}))}
 function onlineConnect(create){
 let base=window.onlineServer?location.host:'nenmatsu-2026-online.onrender.com',proto=location.protocol==='http:'&&window.onlineServer?'ws:':'wss:';
-socket=new WebSocket(proto+'//'+base+'/'+(create?'host':'join')+'/'+code)
-let sock=socket,finished=false,timeout=setTimeout(()=>{if(!finished){sock.close();if($('go'))$('go').disabled=false;$('err').textContent='サーバー起動待ちです。再試行してください。'}},75000)
-on('close',()=>{if(!started)sock.close();panel.close()})
-sock.onclose=()=>{clearTimeout(timeout);online=false;stopVoice();if(!started){if($('go'))$('go').disabled=false;$('err').textContent='接続できません。部屋コードとサーバーを確認してください。'}else{started=false;$('hud').hidden=true;modal('接続終了','<button onclick="location.reload()">タイトルへ</button>')}}
-sock.onmessage=e=>{let d=JSON.parse(e.data)
-if(d.id){id=d.id;host=d.host;online=true;sock.send(JSON.stringify({join:look,rules:s.rules}));return}
+let finished=false,fall=false,sock,timeout,baseURL=(proto==='ws:'?'http:':'https:')+'//'+base
+function attach(w){socket=sock=w;w.onmessage=e=>{let d=JSON.parse(e.data)
+if(d.id){id=d.id;host=d.host;online=true;w.send(JSON.stringify({join:look,rules:s.rules}));return}
 if(d.voice){voiceKit.receive(d);return}
 if(d.promoted){host=true;$('world').hidden=false;msg('世界管理を引き継ぎました');return}
 if(!d.state?.players?.[id])return;s=d.state
 if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(create)$('invite').click()}
 }
+w.onclose=()=>{if(w!==sock)return;if(!finished&&!fall){fallback();return}clearTimeout(timeout);online=false;stopVoice();if(!started){if($('go'))$('go').disabled=false;$('err').textContent='接続できません。部屋コードとサーバーを確認してください。'}else{started=false;$('hud').hidden=true;modal('接続終了','<button onclick="location.reload()">タイトルへ</button>')}}
+}
+function fallback(){if(fall||finished)return;fall=true;let old=sock;attach(httpSocket(baseURL,create?'host':'join',code));try{old.close()}catch{}}
+attach(new WebSocket(proto+'//'+base+'/'+(create?'host':'join')+'/'+code))
+timeout=setTimeout(()=>{if(!finished)fallback()},9000)
+on('close',()=>{if(!started){fall=true;sock.close()}panel.close()})
+}
+function httpSocket(base,type,code){
+let token='',queue=[],busy=false,closed=false,timer=0,controller=new AbortController()
+let w={readyState:0,bufferedAmount:0,send(raw){if(queue.length<24)queue.push(JSON.parse(raw))},close(){if(closed)return;closed=true;clearTimeout(timer);controller.abort();w.readyState=3;if(token)fetch(base+'/api/leave',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}',keepalive:true}).catch(()=>{});w.onclose?.()}}
+async function post(path,body){let r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+function deliver(d){for(let e of d.events||[])w.onmessage?.({data:JSON.stringify(e)})}
+async function poll(){if(closed)return;try{deliver(await post('/api/poll',{messages:queue.splice(0)}));timer=setTimeout(poll,85)}catch{w.close()}}
+setTimeout(async()=>{try{let d=await post('/api/connect',{type,code});if(closed)return;token=d.token;w.readyState=1;deliver(d);poll()}catch{w.close()}},0)
+return w
+}
+
+const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html']
+async function sourceEditor(){
+modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button></div><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
+let original='',dir=window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com'
+async function openFile(){let file=$('filePick').value;try{let r=await fetch(dir+'/source/'+file);if(!r.ok)throw Error();original=await r.text();$('codeText').value=localStorage.getItem('winter.draft.'+file)||original}catch{$('err').textContent='取得失敗。GitHubで直接開いてください。'}}
+$('filePick').onchange=openFile;await openFile()
+$('codeText').oninput=()=>localStorage.setItem('winter.draft.'+$('filePick').value,$('codeText').value)
+on('replacePart',()=>{let a=$('oldCode').value;if(!a||!$('codeText').value.includes(a))return $('err').textContent='対象文字列なし';$('codeText').value=$('codeText').value.replaceAll(a,$('newCode').value);$('codeText').oninput();$('err').textContent='置換しました'})
+on('undoCode',()=>{$('codeText').value=original;$('codeText').oninput()})
+on('copyCode',async()=>{await navigator.clipboard.writeText($('codeText').value);$('err').textContent='コピーしました'})
+on('verifyCode',async()=>{try{let r=await fetch(dir+'/api/check-source',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:$('filePick').value,source:$('codeText').value})}),d=await r.json();$('err').textContent=d.ok?'構文に問題は見つかりませんでした':d.error}catch{$('err').textContent='検証に接続できませんでした'}})
+on('commitCode',()=>window.open('https://github.com/yoshisuke1111-svg/stickman-arena-3d/edit/nenmatsu-2026/'+$('filePick').value,'_blank','noopener'))
 }
