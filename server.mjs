@@ -23,33 +23,38 @@ const send=(c,data)=>{if(c.readyState===1&&c.bufferedAmount<262144)c.send(JSON.s
 const defaults={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0}
 const ranges={style:[0,19],outfit:[0,19],width:[.75,1.25],height:[.75,1.25],face:[0,9],eyes:[0,4],brow:[0,4],hairLength:[.5,1.7],lower:[0,5],shoe:[0,4],body:[0,9],accessory:[0,5]}
 function appearance(a={}){let b={...defaults};for(let k of Object.keys(b)){let v=a[k];if(k==='name')b[k]=String(v||'名無し').slice(0,12);else if(ranges[k]&&Number.isFinite(v))b[k]=clamp(v,...ranges[k]);else if(typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v))b[k]=v}return b}
-const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,60],uses:[1,99],delay:[1,600],respawn:[1,60],range:[2,500],night:[0,1],snow:[0,1]}
-function rules(s,p){if(!p||typeof p!=='object')return;for(let [k,b] of Object.entries(ruleBounds))if(Number.isFinite(p[k]))s.rules[k]=clamp(p[k],...b)}
-function input(d={}){let u={};for(let k of ['x','z','yaw'])u[k]=Number.isFinite(d[k])?clamp(d[k],k==='yaw'?-1e7:-1,k==='yaw'?1e7:1):0;for(let k of ['fast','guard','jump','recover','near','mic','auto','follow','aim','counter','autoGuard'])u[k]=!!d[k];u.pose=['座る','寝る','手を振る'].includes(d.pose)?d.pose:'';u.target=typeof d.target==='string'?d.target.slice(0,50):'';return u}
+const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,60],uses:[1,99],delay:[1,600],respawn:[1,60],range:[2,500],night:[0,1],snow:[0,1],pvp:[0,1],destruction:[0,1],damage:[0,3],capacity:[1,3]}
+function rules(s,p){if(!p||typeof p!=='object')return;for(let [k,b] of Object.entries(ruleBounds))if(Number.isFinite(p[k]))s.rules[k]=['uses','delay','respawn','range','night','snow','pvp','destruction','capacity'].includes(k)?Math.round(clamp(p[k],...b)):clamp(p[k],...b)}
+function input(d={}){let u={};for(let k of ['x','z','yaw','pitch'])u[k]=Number.isFinite(d[k])?clamp(d[k],k==='yaw'?-1e7:k==='pitch'?-1.25:-1,k==='yaw'?1e7:k==='pitch'?1.25:1):0;for(let k of ['fast','guard','jump','recover','near','mic','auto','follow','aim','counter','autoGuard','combo'])u[k]=!!d[k];u.pose=['座る','寝る','手を振る'].includes(d.pose)?d.pose:'';u.target=typeof d.target==='string'?d.target.slice(0,50):'';return u}
 function admin(r,d){const s=r.s;if(d.rules)rules(s,d.rules)
-if(d.fix){s.broken={};s.taken={};s.damage={};s.collapsed={};s.craters={}}
-if(d.load&&typeof d.load==='object'){let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,5000).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
+if(d.fix){s.broken={};s.taken={};s.damage={};s.collapsed={};s.craters={};s.debris=[];s.shots=[];s.fields=[]}
+if(d.load&&typeof d.load==='object'){let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,5000).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.debris=(Array.isArray(d.load.debris)?d.load.debris:[]).slice(0,180).filter(v=>v&&['x','y','z','size','rx','rz'].every(k=>Number.isFinite(v[k]))&&Math.abs(v.x)<=5000&&Math.abs(v.z)<=5000&&v.y>=-500&&v.y<=5000&&v.size>=.1&&v.size<=15).map(v=>({...v,id:s.nextObject++,vx:0,vy:0,vz:0,sleep:1,wood:!!v.wood}));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
 if(Array.isArray(d.ids)){let i=0;for(let id of d.ids.slice(0,9)){let p=s.players[id];if(!p)continue
-if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=block(s,x,z)?.h??terrain(x,z,s);i++}
-if(d.recover)p.hp=100;if(d.power&&powers.includes(d.power))p.bag[d.power]=(p.bag[d.power]||0)+5}}}
+if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=Number.isFinite(d.y)?clamp(d.y,-500,5000):block(s,x,z)?.h??terrain(x,z,s);i++}
+if(d.recover)p.hp=100;if(d.clearBag)p.bag={};if(d.power&&powers.includes(d.power)&&(Object.keys(p.bag).length<s.rules.capacity||p.bag[d.power]))p.bag[d.power]=Math.min(99,(p.bag[d.power]||0)+s.rules.uses)}}}
 function connectRoom(sock,req){
-let [,type,code]=req.url.split('/')
-if(!/^[A-Z2-9]{8}$/.test(code)||!['host','join'].includes(type))return sock.close(1008)
-let r=roomMap.get(code),id=crypto.randomUUID()
-if(type==='host'){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),host:id};roomMap.set(code,r)}
+let url=new URL(req.url,'http://local'),[,type,code]=url.pathname.split('/')
+if(!/^[A-Z2-9]{8}$/.test(code)||!['host','join','resume'].includes(type))return sock.close(1008)
+let r=roomMap.get(code),id=crypto.randomUUID(),resume=crypto.randomBytes(24).toString('base64url')
+if(type==='host'){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),host:id,empty:0};roomMap.set(code,r)}
 if(!r||r.clients.size>=9)return sock.close(1008)
-r.clients.set(id,sock);send(sock,{id,host:id===r.host});let count=0,bytes=0,last=Date.now()
+if(type==='resume'){resume=url.searchParams.get('token')||'';id=r.tokens.get(resume);let old=r.dormant.get(id);if(!id||!old||old.until<Date.now()||r.clients.has(id))return sock.close(1008);r.s.players[id]=old.player;r.dormant.delete(id);if(!r.clients.size)r.host=id}
+else r.tokens.set(resume,id)
+r.empty=0;r.clients.set(id,sock);send(sock,{id,host:id===r.host,resume});let count=0,bytes=0,last=Date.now(),explicit=false
 sock.on('message',(raw,isBinary)=>{let now=Date.now();if(now-last>1000){last=now;count=bytes=0}if(++count>120||(bytes+=raw.length)>150000)return
 try{let d=JSON.parse(raw);if(!d||typeof d!=='object')return;let p=r.s.players[id]
 if(d.join){if(!p){p=r.s.players[id]=player(id,appearance(d.join));if(id===r.host)rules(r.s,d.rules)}return}
 if(!p)return
+if(d.leave){explicit=true;sock.close();return}
 if(d.look)p.look=appearance(d.look)
-if(d.u)r.inputs[id]=input(d.u)
-if(typeof d.attack==='string'){if(r.inputs[id])p.yaw=r.inputs[id].yaw;attack(r.s,p,d.attack)}
+if(d.u){r.inputs[id]=input(d.u);r.inputs[id].last=Date.now()}
+if(typeof d.attack==='string'){if(r.inputs[id]){p.yaw=r.inputs[id].yaw;p.pitch=r.inputs[id].pitch}attack(r.s,p,d.attack)}
 if(d.admin&&r.host===id)admin(r,d.admin)
+if(typeof d.chat==='string'&&d.chat.trim()&&Date.now()-(p.lastChat||0)>500){p.lastChat=Date.now();let m={id:crypto.randomUUID(),from:p.look.name,text:d.chat.trim().slice(0,140)};r.s.chat.push(m);if(r.s.chat.length>30)r.s.chat.shift()}
 if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){p.talk=Number.isFinite(d.level)?clamp(d.level,0,1):.3;for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
 }catch{}})
-sock.on('close',()=>{r.clients.delete(id);delete r.s.players[id];delete r.inputs[id];if(!r.clients.size)roomMap.delete(code);else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
+sock.on('close',()=>{if(r.clients.get(id)!==sock)return;r.clients.delete(id);let p=r.s.players[id];if(p&&!explicit){p.mic=false;p.talk=0;p.vx=p.vy=p.vz=0;p.holding='';p.grabbedBy='';r.dormant.set(id,{player:p,until:Date.now()+90000})}else r.tokens.delete(resume);delete r.s.players[id];delete r.inputs[id];if(!r.clients.size){r.empty=Date.now();if(explicit&&!r.dormant.size)roomMap.delete(code)}else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
+
 }
 ws.on('connection',connectRoom)
 // HTTP fallback for networks blocking WebSocket upgrades. Bearer tokens are random and scoped to a single room participant.
@@ -63,11 +68,11 @@ let n=0,buf=[];req.on('data',b=>{if((n+=b.length)>262144)req.destroy();else buf.
 req.on('end',()=>{try{
 let d=JSON.parse(Buffer.concat(buf).toString()||'{}')
 if(path==='/api/connect'){
-if(httpSessions.size>=216||!['host','join'].includes(d.type)||! /^[A-Z2-9]{8}$/.test(d.code))return reply(400,{error:'invalid room'})
+if(httpSessions.size>=216||!['host','join','resume'].includes(d.type)||! /^[A-Z2-9]{8}$/.test(d.code))return reply(400,{error:'invalid room'})
 let token=crypto.randomBytes(24).toString('base64url'),sock=new EventEmitter(),events=[],state=null,closed=false
 sock.readyState=1;sock.bufferedAmount=0;sock.send=raw=>{let v=JSON.parse(raw);if(v.state)state=v;else {events.push(v);if(events.length>50)events.shift()}}
 sock.close=()=>{if(closed)return;closed=true;sock.readyState=3;sock.emit('close');httpSessions.delete(token)}
-connectRoom(sock,{url:'/'+d.type+'/'+d.code})
+connectRoom(sock,{url:'/'+d.type+'/'+d.code+(d.type==='resume'?'?token='+encodeURIComponent(d.resume||''):'')})
 if(closed)return reply(404,{error:'部屋が見つからないか満員です'})
 let session={sock,t:Date.now(),take(){let a=events.splice(0);if(state)a.push(state);state=null;return a}};httpSessions.set(token,session)
 return reply(200,{token,events:session.take()})
@@ -79,8 +84,8 @@ for(let a of (Array.isArray(d.messages)?d.messages:[]).slice(0,24))session.sock.
 reply(200,{events:session.take()})
 }catch{reply(400,{error:'invalid JSON'})}})
 }
-setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close()},5000)
-let seq=0;setInterval(()=>{for(let r of roomMap.values()){tick(r.s,r.inputs,1/30);if(seq%2===0)for(let c of r.clients.values())send(c,{state:r.s})}seq++},1000/30)
+setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close();for(let [code,r] of roomMap){for(let [id,d] of r.dormant)if(d.until<Date.now()){r.dormant.delete(id);for(let [k,v] of r.tokens)if(v===id)r.tokens.delete(k)}if(!r.clients.size&&r.empty&&Date.now()-r.empty>90000)roomMap.delete(code)}},5000)
+let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size)continue;for(let [id,u] of Object.entries(r.inputs))if(Date.now()-u.last>2000)r.inputs[id]={yaw:u.yaw,pitch:u.pitch,near:u.near,last:Date.now()};tick(r.s,r.inputs,1/30);if(seq%2===0){let packet=JSON.stringify({state:r.s});for(let c of r.clients.values())if(c.readyState===1&&c.bufferedAmount<262144)c.send(packet)}}seq++},1000/30)
 setInterval(()=>{for(let c of ws.clients){if(c.alive===false)c.terminate();else{c.alive=false;c.ping()}}},30000)
 ws.on('connection',c=>{c.alive=true;c.on('pong',()=>c.alive=true)})
 server.listen(+process.env.PORT||8090,'0.0.0.0',()=>console.log('ready '+server.address().port))
