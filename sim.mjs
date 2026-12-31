@@ -36,7 +36,7 @@ for(let k=f;k>0;k--){let p=piece(b,x,z,b.base+(k-1)*3+.5);if(!brokenPiece(s,b,p.
 return base}
 export function spawn(p,x=Math.floor(Math.random()*39-19)*48,z=Math.floor(Math.random()*39-19)*48,s=null){Object.assign(p,{x,z,y:terrain(x,z,s),vx:0,vy:0,vz:0,stun:0,freeze:0,fly:0,dead:0,hp:100,shield:0,impact:0,grabbedBy:'',holding:'',holdUntil:0,combo:0,anim:0,healAt:0,skillTimers:{}})}
 export function player(id,look){let p={id,look,yaw:0,bag:{},act:'',cool:0,move:0};spawn(p);return p}
-export function initial(){return {players:{},broken:{},damage:{},collapsed:{},craters:{},taken:{},time:0,fx:[],debris:[],shots:[],fields:[],nextObject:1,revision:0,chat:[],rules:{gravity:24,force:1,speed:15,uses:5,delay:30,respawn:3,range:50,night:0,snow:0,pvp:1,destruction:1,damage:1,capacity:3}}}
+export function initial(){return {players:{},broken:{},damage:{},collapsed:{},craters:{},taken:{},time:0,fx:[],debris:[],shots:[],fields:[],beams:[],volleys:[],nextObject:1,revision:0,chat:[],rules:{gravity:24,force:1,speed:15,uses:5,delay:30,respawn:3,range:50,night:0,snow:0,pvp:1,destruction:1,damage:1,capacity:3}}}
 function fragment(s,x,y,z,size,vx=0,vy=0,vz=0,wood=false){
 s.debris??=[];if(s.debris.length>= (s.openWorld?360:180)){let i=s.debris.findIndex(d=>d.sleep);if(i<0)i=0;s.debris.splice(i,1)}
 let n=s.nextObject=(s.nextObject||0)+1;s.debris.push({id:n,x,y,z,vx,vy,vz,size,wood,rx:hash(n,1)*3,rz:hash(n,2)*3,spinX:hash(n,3)*5-2.5,spinZ:hash(n,4)*5-2.5,sleep:0})
@@ -68,17 +68,22 @@ const energyTypes=['合成弾','斥力','星弾','扇状弾幕','螺旋弾幕','
 function firePattern(s,p,a,pitch){
 let yaw=p.yaw,fan=(offset,angle=pitch,phase=0)=>{let c=Math.cos(angle);projectile(s,p,a,Math.sin(yaw+offset)*c,-Math.sin(angle),-Math.cos(yaw+offset)*c,phase)};
 if(a==='扇状弾幕'){for(let i=-4;i<=4;i++)fan(i*.115,pitch);return}
-if(a==='螺旋弾幕'){for(let i=0;i<12;i++)fan(i*Math.PI/6,pitch*.4,i);return}
+if(a==='螺旋弾幕'){if(s.openWorld){s.volleys.push({owner:p.id,yaw:p.yaw,pitch,at:s.time,wave:0});for(let i=0;i<3;i++)fan(i*Math.PI*2/3,pitch*.4,i);return}for(let i=0;i<12;i++)fan(i*Math.PI/6,pitch*.4,i);return}
 if(a==='星弾'){for(let i=-1;i<=1;i++)fan(i*.17,pitch,i);return}
 if(a==='散弾銃'){for(let i=-2;i<=2;i++)fan(i*.045,pitch+(i%2)*.04);return}
-fan(0);
+if(a==='直線光線'&&s.openWorld){beamAttack(s,p,pitch);return}fan(0);
+}
+function beamAttack(s,p,pitch){
+let dx=Math.sin(p.yaw)*Math.cos(pitch),dy=-Math.sin(pitch),dz=-Math.cos(p.yaw)*Math.cos(pitch),x=p.x+dx*.8,y=p.y+1.24+dy*.8,z=p.z+dz*.8,start={x,y,z},range=180;
+for(let i=.4;i<=range;i+=.4){x=start.x+dx*i;y=start.y+dy*i;z=start.z+dz*i;let b=block(s,x,z,y);if(b){damageWall(s,b,80);break}let t=treeAt(s,x,z,y);if(t){breakTree(s,t,dx*10,dz*10);break}if(y<walkTerrain(x,z,s,y)+.08)break;let q=Object.values(s.players).find(q=>q!==p&&!q.dead&&Math.hypot(q.x-x,Math.max(0,Math.abs(q.y+.9-y)-.68),q.z-z)<.66);if(q){shove(s,p,q,26,12,32,dx,dz);break}}
+s.beams.push({id:s.nextObject++,type:'直線光線',x:start.x,y:start.y,z:start.z,ex:x,ey:y,ez:z,life:.27});if(s.beams.length>16)s.beams.shift();effect(s,{x,y,z},'着弾')
 }
 function area(s,p,x,y,z,range,v,up,damage,type){if(s.openWorld&&type!=='時間停止')for(let b of s.debris){let dx=b.x-x,dy=b.y-y,dz=b.z-z,d=Math.hypot(dx,dy,dz);if(d>=range||d<.1)continue;let a=(1-d/range)*v*.18/Math.sqrt(Math.max(.45,b.size));b.sleep=0;b.vx+=dx/d*a;b.vz+=dz/d*a;b.vy+=Math.max(0,dy/d*a)+up*.08}
 for(let q of Object.values(s.players)){if(q===p||q.dead||q.shield>0)continue;let dx=q.x-x,dz=q.z-z,d=Math.hypot(dx,q.y-y,dz);if(d>range)continue;if(type==='時間停止'){if(s.rules.pvp)q.freeze=3;continue}let f=1-d/range*.6;shove(s,p,q,v*f,up*f,damage*f,dx,dz)}}
 export function attack(s,p,a){if(!p||p.cool>0||p.dead||p.freeze>0||p.stun>.08||p.grabbedBy)return
 let special=powers.includes(a),[reach,v,up,damage]=attackData[a]||[0,0,0,0]
 let gun=weapons.includes(a),equipped=s.openWorld&&p.equipped===a;
-if(gun){if(!s.openWorld||p.weapon!==a)return}
+if(gun){if(!s.openWorld||p.weapon!==a)return;p.weaponUntil=s.time+3}
 else if(special){if(!equipped&&!p.bag[a])return;if(equipped){if((p.skillTimers?.[a]||0)>s.time)return;(p.skillTimers??={})[a]=s.time+({合成弾:10,衝撃波:10,時間停止:15,回復:14,修復:20,飛行:50,障壁:14,引力:5,斥力:5,瞬間移動:6,直線光線:3,螺旋弾幕:2.5}[a]||2)}else if(--p.bag[a]<=0)delete p.bag[a]}else if(!reach)return
 let dx=Math.sin(p.yaw),dz=-Math.cos(p.yaw),pitch=clamp(p.pitch||0,-1.25,1.25),dy=-Math.sin(pitch),cp=Math.cos(pitch)
 p.cool=gun?({拳銃:.33,連射銃:.13,散弾銃:.78}[a]):special?.72:.38;p.act=a;p.anim=.38;effect(s,p,a)
@@ -98,6 +103,8 @@ if(a==='突進'){p.vx=dx*100;p.vz=dz*100;p.stun=.45;p.impact=1}
 if(s.rules.destruction&&['超強打','突進','蹴る','殴る'].includes(a))for(let k=.5;k<=reach+.4;k+=special?1:.35)smash(s,p.x+k*dx,p.y+.8,p.z+k*dz,dx*v*.2,dz*v*.2,special?5:1)
 }
 function tickObjects(s,dt){
+for(let b of s.beams||[])b.life-=dt;s.beams=(s.beams||[]).filter(b=>b.life>0);
+for(let v of s.volleys||[]){let p=s.players[v.owner];if(!p||p.dead){v.wave=4;continue}if(s.time>=v.at+(v.wave+1)*.20&&v.wave<4){v.wave++;for(let i=0;i<3;i++){let yaw=v.yaw+i*Math.PI*2/3+v.wave*.34,cp=Math.cos(v.pitch*.4);projectile(s,p,'螺旋弾幕',Math.sin(yaw)*cp,-Math.sin(v.pitch*.4),-Math.cos(yaw)*cp,v.wave)}}}s.volleys=(s.volleys||[]).filter(v=>v.wave<4)
 for(let f of s.fields){f.life-=dt;let p=s.players[f.owner];if(!p)continue;for(let q of Object.values(s.players)){if(q===p||q.dead||q.shield||!s.rules.pvp)continue;let x=f.x-q.x,z=f.z-q.z,y=f.y-q.y,d=Math.hypot(x,y,z);if(d>f.r||d<1)continue;let a=150*(1-d/f.r);q.vx+=x/d*a*dt;q.vz+=z/d*a*dt;q.vy+=y/d*a*dt;q.stun=Math.max(.14,q.stun);q.impact=1}
 if(s.rules.destruction){for(let b of s.debris){let x=f.x-b.x,y=f.y-b.y,z=f.z-b.z,d=Math.hypot(x,y,z);if(d>f.r||d<1)continue;let a=70*(1-d/f.r)*dt;b.sleep=0;b.vx+=x/d*a;b.vy+=y/d*a;b.vz+=z/d*a}
 let k=Math.floor(s.time*8);for(let j=0;j<8;j++){let angle=(j/8)*Math.PI*2+hash(k,j)*.25,r=10+hash(j,k)*35;smash(s,f.x+Math.sin(angle)*r,f.y,f.z+Math.cos(angle)*r,-Math.sin(angle)*8,-Math.cos(angle)*8,2)}}}

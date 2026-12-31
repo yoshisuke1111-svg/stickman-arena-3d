@@ -4,6 +4,7 @@
     "start": "node relay.cjs"
   },
   "dependencies": {
+    "@pixiv/three-vrm": "3.5.5",
     "esbuild": "0.28.2",
     "peerjs": "1.5.5",
     "three": "0.188.0",

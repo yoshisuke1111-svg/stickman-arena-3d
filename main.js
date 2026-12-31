@@ -8,7 +8,7 @@ const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('pa
 let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.32,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=false,cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
 let modelData=null,modelName='',modelShared='',uploadBusy=false;
-let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:Math.floor(Math.random()*8),...JSON.parse(localStorage.getItem('winter.look')||'{}')}
+let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:[0,1,3][Math.floor(Math.random()*3)],...JSON.parse(localStorage.getItem('winter.look')||'{}')}
 delete look.model;save();
 const relayBase=()=>window.onlineServer?location.origin:'https://nenmatsu-2026-online.onrender.com';setModelFetcher(async key=>{let r=await fetch(relayBase()+'/api/avatar/'+code+'/'+key,{headers:{Authorization:'Bearer '+resumeKey}});if(!r.ok)throw Error('取得失敗');return r.arrayBuffer()});
 function msg(x){clearTimeout(timer);$('msg').textContent=x;timer=setTimeout(()=>$('msg').textContent='',2800)}

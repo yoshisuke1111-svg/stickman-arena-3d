@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import WS from 'ws'
 import {initial,player,spawn as respawn,attack,tick,terrain,building,block,breakAt} from './sim.mjs'
+
+const sim=initial();sim.openWorld=true;sim.craterStep=4;let x=sim.players.x=player('x',{}),y=sim.players.y=player('y',{});respawn(x,0,0,sim);respawn(y,0,-10,sim);x.yaw=0;x.pitch=0;x.equipped='直線光線';attack(sim,x,'直線光線');assert.equal(y.hp,68);assert.equal(sim.beams.length,1);assert(sim.beams[0].ez<-8);x.cool=0;x.equipped='螺旋弾幕';attack(sim,x,'螺旋弾幕');assert.equal(sim.shots.length,3);for(let i=0;i<25;i++)tick(sim,{},1/30);assert(sim.shots.length>=9);console.log('PASS beam hit and sequential spiral pattern');
 const port=18097,base='http://127.0.0.1:'+port,world='WORLD226',child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:String(port)}})
 const clients=[],delay=ms=>new Promise(r=>setTimeout(r,ms));
 function open(kind='world',resume=''){let w=new WS(base.replace('http','ws')+'/'+kind+'/'+world+(resume?'?token='+resume:'')),p={w,state:null,meta:null,send:x=>w.send(JSON.stringify(x))};clients.push(p);w.on('message',msg=>{let d=JSON.parse(msg);if(d.id)p.meta=d;if(d.state){p.state={...p.state,...d.state};if(d.state.fragments)p.state.debris=d.state.fragments}});return p}
