@@ -13,13 +13,13 @@ modal('着替える','<label>名前<input id="name" maxlength="12" value="'+esc(
 for(let k in look){$(k).value=look[k];$(k).oninput=()=>{look[k]=typeof look[k]==='number'?+$(k).value:$(k).value;save()}}
 on('done',()=>panel.close())})
 on('help',()=>modal('遊び方','<p>左のスティックで移動、右側をドラッグして視点を変更。スマホは横向きがおすすめ。</p><p>水色のキューブに触れると能力を取得。近くの相手に向かって殴るか蹴る。空中では防御で減速。飛行中は跳ぶ／防御で上昇・下降。</p><p>PCは WASD・ドラッグ・Space。Shift で高速、J/K/L で殴る・蹴る・投げ、F で防御、1〜3 で能力。</p><p>部屋主が退出すると終了。部屋コードは友達だけに共有してね。</p>'))
-function begin(){started=true;panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('invite').hidden=!code;$('mic').hidden=$('voice').hidden=!code}
+function begin(){started=true;panel.close();$('home').hidden=true;$('hud').hidden=false;$('world').hidden=!host;$('invite').hidden=!code;$('mic').hidden=$('voice').hidden=!code||window.localRelay===true}
 function add(pid,a){let p=player(pid,a);s.players[pid]=p;if(pid===id)spawn(p,0,0);else{let me=s.players[id];spawn(p,me.x+Math.random()*4-2,me.z-2);if(block(s,p.x,p.z))spawn(p)}}
 on('solo',()=>{host=true;code='';id='solo';add(id,look);add('bot',{...look,name:'練習相手',coat:'#3158aa',hair:'#f9f5ee',style:0});spawn(s.players.bot,0,-1.26);begin();msg('正面の練習相手を殴ってみよう')})
 function connect(create){modal(create?'部屋をつくる':'部屋に入る','<label>名前<input id="nick" maxlength="12" value="'+esc(look.name)+'"></label>'+(create?'':'<label>部屋コード<input id="code" maxlength="8" value="'+esc(location.hash.slice(1,9))+'"></label>')+'<button id="go" class="main">'+(create?'作成':'参加')+'</button>')
 on('go',()=>{look.name=$('nick').value.trim()||'名無し';save();host=create;code=create?Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join(''):$('code').value.toUpperCase().trim()
 if(!/^[A-Z2-9]{8}$/.test(code))return $('err').textContent='8文字の部屋コードを入力'
-$('go').disabled=true;$('err').textContent='接続中…';let target='nen2026-'+code,client=peer=new Peer(create?target:undefined),timeout=setTimeout(()=>fail('接続できません。通信環境とコードを確認してください。'),18000)
+$('go').disabled=true;$('err').textContent='接続中…';if(window.localRelay)return relay(create);let target='nen2026-'+code,client=peer=new Peer(create?target:undefined),timeout=setTimeout(()=>fail('接続できません。通信環境とコードを確認してください。'),18000)
 function fail(x){if(started||client!==peer)return;clearTimeout(timeout);peer=null;client.destroy();$('err').textContent=x;if($('go'))$('go').disabled=false}
 panel.oncancel=()=>fail('キャンセル');on('close',()=>{fail('キャンセル');panel.close()})
 client.on('error',e=>{if(!started)fail('接続失敗 '+e.type);else msg('通信エラー '+e.type)})
@@ -31,7 +31,7 @@ c.on('close',()=>{if(links.get(k)===c){links.delete(k);delete s.players[k];delet
 client.on('call',c=>{if(!Object.hasOwn(s.players,c.peer)||!mic||near&&dist(s.players[id],s.players[c.peer])>=s.rules.range)return c.close();bindCall(c);c.answer(stream)})
 })}
 on('create',()=>connect(true));on('join',()=>connect(false))
-on('invite',()=>{let url=location.protocol==='file:'?code:location.href.split('#')[0]+'#'+code;modal('友達を招待','<h2>'+code+'</h2><button id="copy">招待リンクをコピー</button><p>部屋主はこの画面を開いたままにしてください。通話はマイクをオンにした人同士でつながります。</p>');on('copy',async()=>{try{await navigator.clipboard.writeText(url);$('copy').textContent='コピー済み'}catch{$('err').textContent=url}})})
+on('invite',()=>{let url=location.protocol==='file:'?code:location.href.split('#')[0]+'#'+code;modal('友達を招待','<h2>'+code+'</h2><button id="copy">招待リンクをコピー</button><p>部屋主はこの画面を開いたままにしてください。'+(window.localRelay?'LAN版では通話は使えません。':'通話はマイクをオンにした人同士でつながります。')+'</p>');on('copy',async()=>{try{await navigator.clipboard.writeText(url);$('copy').textContent='コピー済み'}catch{$('err').textContent=url}})})
 function bindCall(c){let k=c.peer;calls.set(k,c);c.on('stream',st=>{let a=audios.get(k)||new Audio();a.srcObject=st;a.autoplay=true;audios.set(k,a);a.play().catch(()=>msg('画面タップで音声再生'))});c.on('close',()=>{if(calls.get(k)===c){calls.delete(k);audios.get(k)?.pause();audios.delete(k)}})}
 function stopVoice(){mic=false;stream?.getTracks().forEach(t=>t.stop());for(let c of calls.values())c.close();$('mic').textContent='マイク切'}
 on('mic',async()=>{if(mic)return stopVoice();try{stream=await navigator.mediaDevices.getUserMedia({audio:true});mic=true;$('mic').textContent='マイク入'}catch{msg('マイクを使用できません')}})
@@ -94,3 +94,19 @@ $('hp').value=p.hp;let c=cube(Math.round(p.x/48),Math.ceil(p.z/48));$('pos').tex
 if(k!==bag){bag=k;$('skills').innerHTML='';for(let [a,n] of Object.entries(p.bag)){let b=document.createElement('button');b.textContent=a+' ×'+n;b.onclick=()=>hit(a);$('skills').append(b)}}}
 requestAnimationFrame(frame)}
 requestAnimationFrame(frame);if(location.hash.length===9)$('join').click()
+function relay(create){
+const sock=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/'+(create?'host':'join')+'/'+code)
+let sent=false
+on('close',()=>{if(!started)sock.close();panel.close()})
+sock.onclose=()=>{if(!started){if($('go'))$('go').disabled=false;$('err').textContent='部屋コードと接続を確認してください'}else modal('接続終了','<button onclick="location.reload()">タイトルへ</button>')}
+sock.onmessage=e=>{let d=JSON.parse(e.data)
+if(!sent){sent=true;id=d.id
+if(create){add(id,look);begin();$('invite').click();setInterval(()=>{if(sock.readyState===1&&sock.bufferedAmount<200000)sock.send(JSON.stringify(s))},66)}
+else{server={open:true,bufferSize:0,send:data=>{if(sock.readyState===1&&sock.bufferedAmount<4096)sock.send(JSON.stringify(data))}};server.send({join:look})}
+return}
+if(!create){if(!d.players?.[id])return;s=d;if(!started)begin();return}
+let k=d.id;if(d.left){delete s.players[k];delete inputs[k];return}
+let m=d.data;if(!m)return
+if(m.join&&!s.players[k]){let a={...look};for(let key in a){let v=m.join[key];if(key==='name')a.name=String(v).slice(0,12);else if(typeof a[key]==='number')a[key]=clamp(+v||0,0,3);else if(/^#[a-f0-9]{6}$/i.test(v))a[key]=v}add(k,a)}
+if(!s.players[k])return;if(m.u)inputs[k]={...m.u,x:Number.isFinite(m.u.x)?m.u.x:0,z:Number.isFinite(m.u.z)?m.u.z:0};if(typeof m.attack==='string')attack(s,s.players[k],m.attack)}
+}
