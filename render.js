@@ -1,6 +1,7 @@
 import {attachImported,animateImported} from './imported-avatar.js'
 import * as T from 'three'
-import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt,GRID} from './sim.mjs'
+import {CameraMotion} from './camera-motion.mjs'
+import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt,GRID,floorAt} from './sim.mjs'
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.05,12000)
 let renderer,sky=new T.Color(0xb7c7d0),sun=new T.DirectionalLight(0xffe4ce,2.5),hemi=new T.HemisphereLight(0xe0e9f3,0x787067,1.2)
 sun.position.set(-65,95,50);scene.add(sun,hemi,sun.target);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:230});sun.shadow.camera.updateProjectionMatrix();sun.shadow.mapSize.set(1536,1536);sun.shadow.normalBias=.025;sun.shadow.bias=-.00015;scene.background=sky;scene.fog=new T.FogExp2(sky,.00048)
@@ -124,9 +125,10 @@ function weaponVisual(a,q,s){const guns=['拳銃','連射銃','散弾銃'];if(!a
 let g=a.weaponVisual,long=q.weapon!=='拳銃',show=guns.includes(q.weapon)&&q.weaponUntil>s.time;g.root.visible=show;g.body.visible=g.barrel.visible=show;g.root.children.forEach(m=>m.visible=show);if(!show)return;g.root.position.y=1.15+(q.look.height||1)*.08;g.root.rotation.x=(q.pitch||0);g.body.scale.z=long?.43:.25;g.barrel.position.z=long?.40:.25;g.barrel.scale.z=long?.27:.12;g.flash.position.z=long?.55:.34;g.flash.visible=guns.includes(q.act)&&q.anim>.30}
 
 let preview,previewKey,camPose=null
+const cameraMotion=new CameraMotion()
 const snowGeo=new T.BufferGeometry(),snowPositions=new Float32Array(600*3);for(let i=0;i<snowPositions.length;i++)snowPositions[i]=Math.random()*36-18;snowGeo.setAttribute('position',new T.BufferAttribute(snowPositions,3));let snowCloud=new T.Points(snowGeo,new T.PointsMaterial({color:0xffffff,size:.09,transparent:true,opacity:.85}));scene.add(snowCloud)
 
-export function draw(s,id,yaw,pitch,edit,dt,firstPerson=false,cameraDistance=5.1,title=false){
+export function draw(s,id,yaw,pitch,edit,dt,firstPerson=false,cameraDistance=5.1,title=false,shakeEnabled=true){
 if(!renderer){let canvas=document.querySelector('#view');if(!canvas.getContext('webgl2',{antialias:true}))throw Error('WebGL2対応のブラウザが必要です');renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,2.2,Math.sqrt(1800000/Math.max(1,canvas.clientWidth*canvas.clientHeight))));if(renderer.isWebGLRenderer){renderer.shadowMap.enabled=true;sun.shadow.mapSize.set(1536,1536);renderer.shadowMap.type=T.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15}}
 const vw=renderer.domElement.clientWidth||innerWidth,vh=renderer.domElement.clientHeight||innerHeight;if(cam.userData.size!==vw+'x'+vh){renderer.setSize(vw,vh,false);cam.aspect=vw/vh;cam.updateProjectionMatrix();cam.userData.size=vw+'x'+vh}
 let p=title?{x:0,y:4,z:-12}:s.players[id]||{x:0,y:0,z:0};town(p,s);objects(s,p);caveGroup.visible=p.y< -440;snowCloud.visible=!!s.rules.snow;snowCloud.position.set(p.x,p.y+8,p.z);if(snowCloud.visible){for(let k=1;k<snowPositions.length;k+=3){snowPositions[k]-=dt*2;if(snowPositions[k]<-18)snowPositions[k]+=36}snowGeo.attributes.position.needsUpdate=true}
@@ -146,7 +148,11 @@ attachImported(preview,edit.model||'preset:'+(edit.preset??1),!!renderer.isWebGL
 else if(title){camPose=null;if(preview)preview.root.visible=false;cam.clearViewOffset();cam.position.set(-3.8,4.8,-21);cam.lookAt(7,7,120)}
 else{if(preview)preview.root.visible=false;cam.clearViewOffset();if(!camPose||camPose.distanceTo(new T.Vector3(p.x,p.y,p.z))>18)camPose=new T.Vector3(p.x,p.y,p.z);else camPose.lerp(new T.Vector3(p.x,p.y,p.z),1-Math.exp(-dt*18));let x=Math.sin(yaw),z=-Math.cos(yaw),l=firstPerson?.1:cameraDistance
 for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(b){l=k-.2;break}}
-let offset=Math.min(.48,l*.12),cp=Math.cos(pitch);cam.position.set(camPose.x-x*cp*l-z*offset,camPose.y+1.24+Math.sin(pitch)*l,camPose.z-z*cp*l+x*offset);cam.lookAt(camPose.x+x*cp*28,camPose.y+1.24-Math.sin(pitch)*28,camPose.z+z*cp*28);if(l<1&&people[id]){people[id].root.visible=false;cam.position.set(p.x,p.y+1.56,p.z);cam.lookAt(p.x+x*Math.cos(pitch)*10,p.y+1.56-Math.sin(pitch)*10,p.z+z*Math.cos(pitch)*10)}}
+let offset=Math.min(.48,l*.12),cp=Math.cos(pitch);cam.position.set(camPose.x-x*cp*l-z*offset,camPose.y+1.24+Math.sin(pitch)*l,camPose.z-z*cp*l+x*offset);cam.lookAt(camPose.x+x*cp*28,camPose.y+1.24-Math.sin(pitch)*28,camPose.z+z*cp*28);if(l<1&&people[id]){people[id].root.visible=false;let eye=1.56*(p.look?.height||1),v=firstPerson?camPose:p;cam.position.set(v.x,v.y+eye,v.z);cam.lookAt(v.x+x*Math.cos(pitch)*10,v.y+eye-Math.sin(pitch)*10,v.z+z*Math.cos(pitch)*10)}}
+// Keep the player's real aim unchanged; shake only the rendered first-person camera.
+let fp=firstPerson&&!edit&&!title&&p.id&&!p.dead&&shakeEnabled;
+let motion=cameraMotion.update(p,s.fx,dt,fp?floorAt(s,p.x,p.z,p.y):0,s.time,fp);
+if(fp){cam.translateX(motion.x);cam.translateY(motion.y);cam.rotateX(motion.pitch);cam.rotateY(motion.yaw);cam.rotateZ(motion.roll)}
 const effectColors={引力:0x3199ff,斥力:0xff4b3b,合成弾:0xbb6bff,衝撃波:0xffe6ad,時間停止:0xd7e6ff,重力波:0x9369fa,障壁:0x72d6ff,念動力:0x7c8dff,回復:0x73ff98,修復:0x73ff98,飛行:0x69e7ff,瞬間移動:0x98eaff,超強打:0xffc554,星弾:0xffd46a,扇状弾幕:0x5de6e1,螺旋弾幕:0xf18ae9,直線光線:0x81caff,追尾弾:0x99ffe8,円環弾幕:0xfec8ff,星雨:0xffd46a,氷結:0x9bdcff,時空斬撃:0xb2a2fc,転位:0x85e4ff,浮遊結界:0x71d4ff,稲妻:0xffeb8c,'赤の爆発':0xff5140,'紫の爆発':0xc181ff}
 if(last>s.time+1)last=-1;for(let e of s.fx){if(e.t<last||dist(e,p)>520)continue;let rubble=e.type==='崩壊'||e.type==='建物崩落'||e.type==='木の倒壊',color=effectColors[e.type]??(rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47)
 if(effectColors[e.type]&&!['合成弾','引力','斥力'].includes(e.type)){let mat=new T.MeshBasicMaterial({color,transparent:true,opacity:.82,depthWrite:false,side:T.DoubleSide}),ring=new T.Mesh(new T.TorusGeometry(1,.038,7,40),mat);scene.add(ring);ring.position.set(e.x,e.y+1,e.z);ring.rotation.x=-Math.PI/2;let range={衝撃波:30,引力:25,斥力:12,重力波:35,合成弾:14,時間停止:30,念動力:25,氷結:28,円環弾幕:6,'赤の爆発':12,'紫の爆発':14}[e.type]||4;parts.push({v:ring,t:.65,max:.65,range,ring:true})
