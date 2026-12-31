@@ -80,6 +80,18 @@ body{background:#18232b;color:#f3f3ed;font-family:system-ui,sans-serif}
 @media(orientation:portrait){#gameStage #lootSkills .powerKey{width:clamp(70px,15dvh,104px);height:clamp(64px,18vw,82px)}}
 @media(orientation:landscape) and (max-height:450px){#gameStage #skills{right:calc(var(--edge) + 145px)}#gameStage #actions button{height:36px}}
 @media(orientation:landscape) and (max-width:570px){#gameStage #lootSkills .powerKey{width:61px;min-width:61px;height:61px}#gameStage #lootSkills{grid-auto-columns:61px;gap:4px}}
+
+/* Flat translucent controls, no gloss or decorative glow. */
+#gameStage #hud button,#gameStage #hud select,#gameStage #actions #punch,#gameStage #skills #shoot,#gameStage #lootSkills .powerKey,#gameStage #lootSkills .powerKey[data-tier="2"],#gameStage #menu button,#gameStage #menu .main,#panel button,#panel .main{background:rgba(15,22,28,.38)!important;color:#fff;border:1px solid rgba(255,255,255,.42);box-shadow:none;backdrop-filter:none;text-shadow:0 1px 2px #0009;transition:none}
+#gameStage #hud button:hover,#gameStage #menu button:hover{background:rgba(15,22,28,.38)!important}
+#gameStage #hud button:active,#gameStage #hud button.active,#gameStage #menu button:active,#panel button:active,#gameStage #lootSkills .powerKey.charging{background:rgba(15,22,28,.68)!important;transform:none}
+#gameStage #lootSkills .powerKey{border-color:var(--ability-color)}
+#gameStage #lootSkills .powerKey:before{background:rgba(255,255,255,.24)}
+#gameStage #lootSkills .powerCount{color:#fff}
+#gameStage #stick,#gameStage #knob,#gameStage #info,#gameStage #skills .equip{background:rgba(15,22,28,.32);box-shadow:none;backdrop-filter:none}
+#gameStage #knob{background:rgba(255,255,255,.35)}
+#hp::-webkit-progress-value{background:#7ff2cb}
+#aim.charged{box-shadow:none}
 </style>
 <script>if(location.hostname==="nenmatsu-2026.onrender.com")location.replace("https://nenmatsu-2026-online.onrender.com/")</script><div id="gameStage"><canvas id="view"></canvas>
 <section id="home"><h1>低予算UKB</h1><div id="menu"><button id="start" class="main">スタート</button><button id="customizeHome">キャラクター</button></div></section>
