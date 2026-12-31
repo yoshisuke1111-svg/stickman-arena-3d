@@ -20,7 +20,7 @@ function syntax(p,s,live=false){
  for(const m of s.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){const a=m[1],t=a.match(/\btype\s*=\s*["']?([^"'\s>]+)/i)?.[1]?.toLowerCase();if(!/\bsrc\s*=/i.test(a)&&(!t||['module','text/javascript','application/javascript'].includes(t)))js(m[2],t==='module');}}
 }
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
-function github(token,fetcher=fetch){return async (url,method='GET',data)=>{const r=await fetcher('https://api.github.com/repos/'+REPO+url,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'nenmatsu-developer-studio','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw err(r.status===404?404:r.status===409||r.status===422?409:r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?429:502,r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?'GitHubの読み取り制限です。少し待って再読み込みしてください':'GitHubの処理に失敗しました（'+r.status+'）');return r.json();};}
+function github(token,fetcher=fetch){return async (url,method='GET',data)=>{const r=await fetcher('https://api.github.com/repos/'+REPO+url,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'nenmatsu-developer-studio','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw err(r.status===401?401:r.status===404?404:r.status===409||r.status===422?409:r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?429:502,r.status===429||r.headers?.get('x-ratelimit-remaining')==='0'?'GitHubの読み取り制限です。少し待って再読み込みしてください':'GitHubの処理に失敗しました（'+r.status+'）');return r.json();};}
 function service(gh){
  async function head(branch){if(branch!==LIVE)throw err(403,'年末専用ブランチのみ利用できます');return (await gh('/git/ref/heads/'+branch)).object.sha}
  async function tree(branch){const sha=await head(branch),c=await gh('/git/commits/'+sha),t=await gh('/git/trees/'+c.tree.sha+'?recursive=1');if(t.truncated)throw err(502,'ファイル一覧が大きすぎます');return {sha,tree:c.tree.sha,files:t.tree.filter(x=>x.type==='blob'&&(()=>{try{filePath(x.path);return true}catch{return false}})()).map(x=>({path:x.path,sha:x.sha,size:x.size,mode:x.mode}))}}
@@ -69,16 +69,29 @@ async function verifyOwner(token){
  try{await svc.head(LIVE)}catch{throw err(403,'専用トークンの対象リポジトリと権限を確認してください')}
  return svc;
 }
+const OWNER_COOKIE='__Host-nenmatsu_publish',OWNER_DAYS=30,OWNER_SECONDS=OWNER_DAYS*86400;
+function cookieCipher(keyHex){
+ const key=typeof keyHex==='string'&&/^[a-f0-9]{64}$/i.test(keyHex)?Buffer.from(keyHex,'hex'):null;
+ const aad=Buffer.from('nenmatsu-2026-studio-owner-v1');
+ return {
+  enabled:!!key,
+  seal(token){if(!key)return null;const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(aad);
+   const content=Buffer.concat([cipher.update(JSON.stringify({token,expires:Date.now()+OWNER_SECONDS*1000}),'utf8'),cipher.final()]);
+   return Buffer.concat([iv,cipher.getAuthTag(),content]).toString('base64url')},
+  open(value){if(!key||typeof value!=='string'||!value.match(/^[A-Za-z0-9_-]{30,1000}$/))return null;try{const data=Buffer.from(value,'base64url');const dec=crypto.createDecipheriv('aes-256-gcm',key,data.subarray(0,12));dec.setAAD(aad);dec.setAuthTag(data.subarray(12,28));const v=JSON.parse(Buffer.concat([dec.update(data.subarray(28)),dec.final()]).toString('utf8'));if(typeof v.token==='string'&&v.token.length<=256&&v.expires>Date.now())return v.token}catch{}return null}
+ };
+}
+function ownerCookie(req){return (req.headers.cookie||'').match(/(?:^|;\s*)__Host-nenmatsu_publish=([A-Za-z0-9_-]+)(?:;|$)/)?.[1]}
 function app(options={}){
  const cache=require('./git-mirror.cjs').mirror({syntax,filePath}),publicSvc=options.publicSvc??cache,authorize=options.authorize??verifyOwner;
- const sessions=new Map(),staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
+ const cipher=cookieCipher(options.cookieKey??process.env.STUDIO_COOKIE_KEY),sessions=new Map(),staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
  const newId=()=>crypto.randomBytes(32).toString('hex'),lifetime=3600000;
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});res.end(typeof data==='string'?data:JSON.stringify(data))}
  async function body(req){let a=[],n=0;for await(const b of req){n+=b.length;if(n>MAX)throw err(413,'送信サイズが大きすぎます');a.push(b)}try{const v=JSON.parse(Buffer.concat(a).toString('utf8'));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{throw err(400,'無効な入力')}}
- function guest(res){
+ function guest(req,res){
   const now=Date.now();for(const [k,v] of sessions)if(v.expires<now)sessions.delete(k);
-  if(sessions.size>=128){const k=[...sessions].find(([,v])=>!v.personal)?.[0];if(k)sessions.delete(k);else throw err(429,'利用が混み合っています')}
-  const id=newId(),session={csrf:newId(),expires:now+lifetime,review:null,attempts:0,lastPreview:0};
+  if(sessions.size>=128){const k=[...sessions].find(([,v])=>!v.personal&&!v.remembered)?.[0];if(k)sessions.delete(k);else throw err(429,'利用が混み合っています')}
+  const id=newId(),session={csrf:newId(),expires:now+lifetime,review:null,attempts:0,lastPreview:0,remembered:cipher.open(ownerCookie(req))};
   sessions.set(id,session);setTimeout(()=>sessions.delete(id),lifetime).unref();
   res.setHeader('Set-Cookie','studio='+id+'; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age='+lifetime/1000);return session;
  }
@@ -87,8 +100,8 @@ function app(options={}){
   let session=sessions.get(sid);if(session?.expires<=Date.now()){sessions.delete(sid);session=undefined}
   if(method==='GET'&&p==='/healthz')return send(res,200,{ok:true});
   if(method==='GET'&&Object.hasOwn(staticFiles,p))return send(res,200,fs.readFileSync(path.join(__dirname,staticFiles[p]),'utf8'),p==='/'?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
-  if(method==='GET'&&p==='/api/session'){session=session||guest(res);return send(res,200,{csrf:session.csrf,canPublish:!!session.personal})}
-  const svc=session?.personal||publicSvc,branch=LIVE;
+  if(method==='GET'&&p==='/api/session'){session=session||guest(req,res);return send(res,200,{csrf:session.csrf,canPublish:!!(session.personal||session.remembered),persistent:cipher.enabled})}
+  const svc=publicSvc,branch=LIVE;
   if(method==='GET'&&p==='/api/files'){const t=await svc.tree(branch);return send(res,200,{...t,files:t.files.filter(f=>f.mode==='100644'&&f.size<=1024*1024)})}
   if(method==='GET'&&p==='/api/file'){const t=await svc.tree(branch),p=filePath(u.searchParams.get('path'));if(!t.files.some(f=>f.path===p&&f.mode==='100644'&&f.size<=1024*1024))throw err(404,'編集対象ファイルが見つかりません');return send(res,200,{...await svc.read(p,t.sha),base:t.sha})}
   if(method==='GET'&&p==='/api/history')return send(res,200,await svc.history(u.searchParams.get('path'),branch));
@@ -106,18 +119,23 @@ function app(options={}){
    if(session.publishing)throw err(409,'公開中です');
    session.publishing=true;
    try{
-    let personal=session.personal;
+    let personal=session.personal,credential=session.remembered||token;
     if(!personal){
      if(session.attempts>=8)throw err(429,'公開権限の確認回数が上限です。ページを新しく開いてください');
-     session.attempts++;personal=await authorize(token);
+     session.attempts++;personal=await authorize(credential);
      if(!personal)throw err(401,'公開には所有者のGitHub専用トークンが必要です');
     }
     session.review=null;const result=await personal.publish(branch,data,review.hash);
-    session.personal=personal;session.attempts=0;cache.clear();return send(res,200,{...result,canPublish:true});
+    session.personal=personal;session.attempts=0;
+    if(credential&&cipher.enabled&&!session.remembered){session.remembered=credential;res.setHeader('Set-Cookie',OWNER_COOKIE+'='+cipher.seal(credential)+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+OWNER_SECONDS)}
+    cache.clear();return send(res,200,{...result,canPublish:true});
+   }catch(e){
+    if(e.status===401){session.personal=null;session.remembered=null;res.setHeader('Set-Cookie',OWNER_COOKIE+'=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0')}
+    throw e;
    }finally{session.publishing=false}
   }
   throw err(404,'ページがありません');
  }catch(e){send(res,e.status||500,{error:e.status?e.message:'サーバーでエラーが発生しました'})}});
 }
 if(require.main===module)app().listen(Number(process.env.PORT)||10000,'0.0.0.0');
-module.exports={app,service,syntax,filePath,verifyOwner,cachedGithub};
+module.exports={app,service,syntax,filePath,verifyOwner,cachedGithub,cookieCipher};

@@ -1,5 +1,5 @@
 'use strict';
-const assert=require('node:assert/strict'),{service,syntax,app,filePath,verifyOwner,cachedGithub}=require('./server.cjs'),{apply,parse}=require('./edits.cjs');
+const assert=require('node:assert/strict'),{service,syntax,app,filePath,verifyOwner,cachedGithub,cookieCipher}=require('./server.cjs'),{apply,parse}=require('./edits.cjs');
 const branch='nenmatsu-2026',p='main.js',q='effects.mjs',first='a'.repeat(40);let head=first,n=0,writes=0;
 const trees=new Map([['t0',{[p]:'export const value=1;'}]]), commits=new Map([[head,{tree:'t0',parents:[],message:'initial'}]]);
 const sha=(s)=>require('node:crypto').createHash('sha1').update(s).digest('hex');
@@ -38,7 +38,8 @@ async function mock(url,method='GET',data){
   const token='github_pat_'+'x'.repeat(48);await assert.rejects(verifyOwner(token));owner=349699510;assert(await verifyOwner(token));
  }finally{global.fetch=realFetch}
  let calls=0;const cache=cachedGithub(async()=>{calls++;return {data:'ok'}});await cache.get('/git/ref/x');await cache.get('/git/ref/x');assert.equal(calls,1);cache.clear();await cache.get('/git/ref/x');assert.equal(calls,2);await assert.rejects(cache.get('/git/ref/x','PATCH'));
- let authCalls=0;const server=app({publicSvc:svc,authorize:async token=>{authCalls++;if(token!=='owner-test')throw Object.assign(Error('owner required'),{status:401});return svc}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
+ const key='1'.repeat(64),sealed=cookieCipher(key).seal('owner-test');assert.equal(cookieCipher(key).open(sealed),'owner-test');assert.equal(cookieCipher('2'.repeat(64)).open(sealed),null);assert(!sealed.includes('owner-test'));
+ let authCalls=0;const server=app({cookieKey:key,publicSvc:svc,authorize:async token=>{authCalls++;if(token!=='owner-test')throw Object.assign(Error('owner required'),{status:401});return svc}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
  try{assert.equal((await fetch(base+'/healthz')).status,200);assert.equal((await fetch(base+'/')).status,200);assert.equal((await fetch(base+'/api/files')).status,200);
  const session=await fetch(base+'/api/session');assert.equal(session.status,200);const cookie=session.headers.get('set-cookie').split(';')[0],info=await session.json(),{csrf}=info,headers={cookie,'x-studio-csrf':csrf,'Content-Type':'application/json'};assert(!info.canPublish);assert.match(session.headers.get('set-cookie'),/HttpOnly; SameSite=Strict; Secure/);
  const files=await(await fetch(base+'/api/files?branch=main')).json();assert.equal(files.sha,head);const read=await(await fetch(base+'/api/file?path=main.js')).json();assert.equal(read.base,head);
@@ -49,6 +50,15 @@ async function mock(url,method='GET',data){
  assert.equal((await publish()).status,401);assert.equal((await publish('wrong')).status,401);assert.equal(writes,oldWrites);
  const result=await publish('owner-test');assert.equal(result.status,200);assert((await result.json()).canPublish);assert.equal((await svc.read(p,head)).content,'export const value=4;');assert.equal(writes,oldWrites+1);assert.equal(authCalls,3);
  assert.equal((await publish()).status,409);assert((await(await fetch(base+'/api/session',{headers:{cookie}})).json()).canPublish);
+ const saved=result.headers.get('set-cookie').split(';')[0];assert.match(result.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict; Max-Age=2592000/);assert(!saved.includes('owner-test'));
+ const remembered=await fetch(base+'/api/session',{headers:{cookie:saved}}),rememberInfo=await remembered.json();
+ assert(rememberInfo.canPublish&&rememberInfo.persistent);
+ const rememberedCookie=remembered.headers.get('set-cookie').split(';')[0],rememberHeaders={cookie:saved+'; '+rememberedCookie,'x-studio-csrf':rememberInfo.csrf,'Content-Type':'application/json'};
+ const next={base:head,source:'@@ 年末2026\n@@ 置換 main.js\n@@ 検索\nvalue=4\n@@ コード\nvalue=5'};
+ const nextPreview=await fetch(base+'/api/preview',{method:'POST',headers:rememberHeaders,body:JSON.stringify(next)});assert.equal(nextPreview.status,200);const nextHash=(await nextPreview.json()).hash;
+ const nextPublish=await fetch(base+'/api/publish',{method:'POST',headers:rememberHeaders,body:JSON.stringify({...next,hash:nextHash,confirm:branch})});assert.equal(nextPublish.status,200);assert.equal((await svc.read(p,head)).content,'export const value=5;');
+ const tampered=saved.slice(0,-2)+(saved.endsWith('aa')?'ZZ':'aa');const tamperedSession=await(await fetch(base+'/api/session',{headers:{cookie:tampered}})).json();assert(!tamperedSession.canPublish);
+ console.log('PASS: encrypted device credential survives new session; tampered cookie rejected');
  const newGuest=await(await fetch(base+'/api/session')).json();assert(!newGuest.canPublish);assert.equal((await fetch(base+'/api/publish',{method:'POST',body:'{}'})).status,403);
  }finally{server.close()}
  console.log('PASS: anonymous editor, preview without credentials, owner-only publish, CSRF, cache, replay protection');
