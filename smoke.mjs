@@ -1,18 +1,21 @@
-import {WebSocket} from 'ws';
-import assert from 'node:assert/strict';
-import {initial,player,spawn,tick,attack,powers,building,block,breakAt,GRID,brokenPiece,terrain} from './sim.mjs';
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function world(){let s=initial();s.openWorld=true;s.craterStep=2;let p=player('a',{name:'A'}),q=player('b',{name:'B'});spawn(p,0,0,s);spawn(q,0,-7,s);s.players={a:p,b:q};return {s,p,q}}
-for(let a of powers){let {s,p,q}=world();p.equipped=a;p.yaw=0;p.pitch=0;attack(s,p,a);for(let i=0;i<120;i++)tick(s,{a:{},b:{}},1/30);assert(Number.isFinite(p.x)&&Number.isFinite(q.hp));console.log('ability',a,'OK')}
-let {s,p,q}=world();let ox=p.x;for(let i=0;i<30;i++)tick(s,{a:{x:1,z:0}},1/30);assert(p.x-ox>2&&p.x-ox<5);for(let i=0;i<40;i++)tick(s,{a:{x:0,z:0}},1/30);assert(Math.abs(p.vx)<.1);console.log('movement',p.x-ox,p.vx);
-let b;for(let i=-8;i<=8&&!b;i++)for(let j=-8;j<=8;j++){const v=building(i,j);if(v.h>=15){b=v;break}}
-let br=block(s,b.x-b.w+.1,b.z-b.w+.1,b.base+1);assert(br);breakAt(s,br,2);assert.equal(Object.keys(s.broken).length,1);assert(!brokenPiece(s,b,br.ix,br.iz,br.f,'slab'));assert(s.debris.every(d=>d.size<1));for(let k=0;k<GRID;k++)for(let j=0;j<GRID;j++)if(k===0||j===0||k===GRID-1||j===GRID-1){const bb=block(s,b.x-b.w+(k+.5)*b.w*2/GRID,b.z-b.w+(j+.5)*b.w*2/GRID,b.base+1); // interior slab not wall, use cell directly
- const step=b.w*2/GRID;for(const [use,kind] of [[k===0||k===GRID-1,'wallX'],[j===0||j===GRID-1,'wallZ']])if(use)breakAt(s,{...b,kind,ix:k,iz:j,f:0,key:b.id+':'+kind+','+k+','+j+',0',px:b.x-b.w+(k+.5)*step,pz:b.z-b.w+(j+.5)*step,py:b.base+1.5,step},2)}
-assert(s.collapseQueue.length>0);for(let i=0;i<60;i++)tick(s,{},1/30);assert(Object.keys(s.broken).length>GRID*GRID);assert(s.debris.every(d=>Number.isFinite(d.y)));console.log('destruction, support collapse, fragments OK',Object.keys(s.broken).length,s.debris.length)
-const base=process.env.TEST_BASE||'http://127.0.0.1:38123';
-let code='WORLD226';function sock(name){return new Promise((resolve,reject)=>{let w=new WebSocket(base.replace(/^http/,'ws')+'/world/'+code);let c={w,id:'',state:null};w.on('error',reject);w.on('message',b=>{let d=JSON.parse(b);if(d.id){c.id=d.id;w.send(JSON.stringify({join:{name,preset:11}}))}if(d.state){c.state={...c.state,...d.state};if(c.state.players[c.id])resolve(c)}});setTimeout(()=>reject(Error('timeout')),20000).unref()})}
-const A=await sock('QA-A'),B=await sock('QA-B');await sleep(500);assert(A.state.players[B.id]&&B.state.players[A.id]);assert(A.state.players[A.id].look.preset===11);
-let old=A.state.players[A.id].x;for(let i=0;i<15;i++){A.w.send(JSON.stringify({u:{x:1,yaw:0,z:0}}));await sleep(50)};assert(A.state.players[A.id].x>old+1);assert(Math.abs(A.state.players[A.id].x-B.state.players[A.id].x)<.7);
-A.w.send(JSON.stringify({u:{x:0,z:0,yaw:0},equip:{power:'円環弾幕',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'円環弾幕'}));await sleep(200);assert(A.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));assert(B.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));
-console.log('two WS clients: shared world, model selection, movement, projectiles synced');for(let c of [A,B]){c.w.send(JSON.stringify({leave:true}));c.w.close()}
-const h=await fetch(base+'/api/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'world',code})});const hdata=await h.json();assert(h.ok&&hdata.token);const poll=()=>fetch(base+'/api/poll',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+hdata.token},body:JSON.stringify({messages:[{join:{name:'QA-HTTP'}}]})}).then(r=>r.json());await poll();await sleep(150);let d=await poll();assert(d.events.some(x=>x.state?.players?.[hdata.events[0].id]));await fetch(base+'/api/leave',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+hdata.token},body:'{}'});console.log('HTTP fallback works')
+import './test-destruction.mjs';
+import {WebSocket} from 'ws';import assert from 'node:assert/strict';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),base=process.env.TEST_BASE||'http://127.0.0.1:38123',code='WORLD226';
+function merge(c,n){let d=c.fragments;if(n.fragments){d.clear();for(let row of n.fragments)d.set(row[0],row)}for(let id of n.fragmentRemoved||[])d.delete(id);for(let row of n.fragmentDelta||[])d.set(row[0],row);c.state={...c.state,...n}}
+function sock(name){return new Promise((resolve,reject)=>{let w=new WebSocket(base.replace(/^http/,'ws')+'/world/'+code);let c={w,id:'',state:null,fragments:new Map()};w.on('error',reject);w.on('message',b=>{let d=JSON.parse(b);if(d.id){c.id=d.id;w.send(JSON.stringify({join:{name,preset:11}}))}if(d.state){merge(c,d.state);if(c.state.players[c.id])resolve(c)}});setTimeout(()=>reject(Error('timeout')),20000).unref()})}
+let A=await sock('QA-A'),B=await sock('QA-B');
+try{
+ await sleep(500);assert(A.state.players[B.id]&&B.state.players[A.id]);assert(A.state.players[A.id].look.preset===11);
+ let old=A.state.players[A.id].x;for(let i=0;i<15;i++){A.w.send(JSON.stringify({u:{x:1,yaw:0,z:0}}));await sleep(50)};assert(A.state.players[A.id].x>old+1);assert(Math.abs(A.state.players[A.id].x-B.state.players[A.id].x)<.7);
+ A.w.send(JSON.stringify({u:{x:0,z:0,yaw:0},equip:{power:'円環弾幕',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'円環弾幕'}));await sleep(250);assert(A.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));assert(B.state.shots.some(x=>x.owner===A.id&&x.type==='円環弾幕'));
+ console.log('PASS two WS clients shared world, model selection, movement, projectiles');
+ await sleep(1000);A.w.send(JSON.stringify({equip:{power:'衝撃波',weapon:'拳銃'}}));A.w.send(JSON.stringify({attack:'衝撃波'}));await sleep(1600);
+ assert(Object.keys(A.state.craters||{}).length&&Object.keys(B.state.mounds||{}).length);
+ assert(A.fragments.size>5&&B.fragments.size>5);assert([...A.fragments.keys()].some(id=>B.fragments.has(id)));
+ console.log('PASS two WS clients share crater, soil, rubble update deltas');
+ const h=await fetch(base+'/api/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'world',code})});const data=await h.json();assert(h.ok&&data.token);
+ const C={id:data.events[0].id,fragments:new Map(),state:null};const post=(path,messages=[])=>fetch(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.token},body:JSON.stringify({messages})}).then(r=>r.json());
+ for(let i=0;i<3;i++){let d=await post('poll',i===0?[{join:{name:'QA-HTTP'}}]:[]);for(let n of d.events)if(n.state)merge(C,n.state);await sleep(400)}
+ assert(C.state.players[C.id]&&C.fragments.size>5);assert([...C.fragments.keys()].some(id=>A.fragments.has(id)));console.log('PASS HTTP fallback combines rubble snapshots and updates');
+ await post('poll',[{leave:true}]).catch(()=>{});await post('leave').catch(()=>{});
+}finally{for(let c of [A,B]){c.w.send(JSON.stringify({leave:true}));c.w.close()}}

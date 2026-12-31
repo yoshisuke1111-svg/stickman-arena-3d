@@ -9,8 +9,8 @@ const WORLD='WORLD226';const roomMap=new Map(),maxRooms=24,httpSessions=new Map(
 const server=http.createServer((req,res)=>{
 const path=new URL(req.url,'http://local').pathname
 if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin')}
-if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
-if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
+if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
+if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
 
 if(path.startsWith('/api/avatar/'))return avatarApi(req,res,path);
 if(path.startsWith('/api/'))return httpApi(req,res,path);
@@ -29,8 +29,8 @@ const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,12],uses:[1,99],delay:[1
 function rules(s,p){if(!p||typeof p!=='object')return;for(let [k,b] of Object.entries(ruleBounds))if(Number.isFinite(p[k]))s.rules[k]=['uses','delay','respawn','range','night','snow','pvp','destruction','capacity'].includes(k)?Math.round(clamp(p[k],...b)):clamp(p[k],...b)}
 function input(d={}){let u={};for(let k of ['x','z','yaw','pitch'])u[k]=Number.isFinite(d[k])?clamp(d[k],k==='yaw'?-1e7:k==='pitch'?-1.25:-1,k==='yaw'?1e7:k==='pitch'?1.25:1):0;for(let k of ['fast','guard','jump','recover','near','mic','auto','follow','aim','counter','autoGuard','combo'])u[k]=!!d[k];u.pose=['座る','寝る','手を振る'].includes(d.pose)?d.pose:'';u.target=typeof d.target==='string'?d.target.slice(0,50):'';return u}
 function admin(r,d){const s=r.s;if(d.rules)rules(s,d.rules)
-if(d.fix){s.collapseQueue=[];s.revision=(s.revision||0)+1;s.broken={};s.taken={};s.damage={};s.collapsed={};s.craters={};s.debris=[];s.shots=[];s.fields=[];s.beams=[];s.volleys=[]}
-if(d.load&&typeof d.load==='object'){s.collapseQueue=[];s.revision=(s.revision||0)+1;let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,6500).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.debris=(Array.isArray(d.load.debris)?d.load.debris:[]).slice(0,r.s.openWorld?360:180).filter(v=>v&&['x','y','z','size','rx','rz'].every(k=>Number.isFinite(v[k]))&&Math.abs(v.x)<=5000&&Math.abs(v.z)<=5000&&v.y>=-500&&v.y<=5000&&v.size>=.1&&v.size<=15).map(v=>({...v,id:s.nextObject++,vx:0,vy:0,vz:0,sleep:1,spinX:0,spinZ:0,sx:clamp(Number(v.sx)||v.size,.03,15),sy:clamp(Number(v.sy)||v.size,.03,15),sz:clamp(Number(v.sz)||v.size,.03,15),wood:!!v.wood}));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
+if(d.fix){s.collapseQueue=[];s.revision=(s.revision||0)+1;s.broken={};s.taken={};s.damage={};s.collapsed={};s.craters={};s.mounds={};s.debris=[];s.shots=[];s.fields=[];s.beams=[];s.volleys=[]}
+if(d.load&&typeof d.load==='object'){s.collapseQueue=[];s.revision=(s.revision||0)+1;let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,6500).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.mounds=Object.fromEntries(Object.entries(d.load.mounds||{}).slice(0,6000).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=3));s.debris=(Array.isArray(d.load.debris)?d.load.debris:[]).slice(0,r.s.openWorld?2400:480).filter(v=>v&&['x','y','z','size','rx','rz'].every(k=>Number.isFinite(v[k]))&&Math.abs(v.x)<=5000&&Math.abs(v.z)<=5000&&v.y>=-500&&v.y<=5000&&v.size>=.1&&v.size<=900).map(v=>({...v,id:s.nextObject++,vx:0,vy:0,vz:0,sleep:v.sleep?1:0,spinX:0,spinZ:0,sx:clamp(Number(v.sx)||v.size,.03,900),sy:clamp(Number(v.sy)||v.size,.03,900),sz:clamp(Number(v.sz)||v.size,.03,900),wood:!!v.wood,structure:v.structure&&/^-?\d+,-?\d+$/.test(v.structure.source)&&Number.isInteger(v.structure.from)&&Number.isInteger(v.structure.to)&&v.structure.from>=0&&v.structure.to>v.structure.from&&v.structure.to<=300?{source:v.structure.source,from:v.structure.from,to:v.structure.to}:null}));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
 if(Array.isArray(d.ids)){let i=0;for(let id of d.ids.slice(0,9)){let p=s.players[id];if(!p)continue
 if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=Number.isFinite(d.y)?clamp(d.y,-500,5000):block(s,x,z)?.h??terrain(x,z,s);i++}
 if(d.recover)p.hp=100;if(d.clearBag)p.bag={};if(d.power&&powers.includes(d.power)&&(Object.keys(p.bag).length<s.rules.capacity||p.bag[d.power]))p.bag[d.power]=Math.min(99,(p.bag[d.power]||0)+s.rules.uses)}}}
@@ -87,12 +87,19 @@ req.on('end',()=>{try{
 let d=JSON.parse(Buffer.concat(buf).toString()||'{}')
 if(path==='/api/connect'){
 if(httpSessions.size>=216||!['host','join','resume','world'].includes(d.type)||! /^[A-Z2-9]{8}$/.test(d.code))return reply(400,{error:'invalid room'})
-let token=crypto.randomBytes(24).toString('base64url'),sock=new EventEmitter(),events=[],state=null,closed=false
-sock.readyState=1;sock.bufferedAmount=0;sock.send=raw=>{let v=JSON.parse(raw);if(v.state){if(state?.state&&v.state.openWorld)v.state={...state.state,...v.state};state=v}else {events.push(v);if(events.length>50)events.shift()}}
+let token=crypto.randomBytes(24).toString('base64url'),sock=new EventEmitter(),events=[],state=null,closed=false,fragmentFull=null,delta=new Map(),removed=new Set()
+sock.readyState=1;sock.bufferedAmount=0;sock.send=raw=>{let v=JSON.parse(raw);if(v.state){
+let {fragments,fragmentDelta,fragmentRemoved}=v.state;
+if(fragments){fragmentFull=new Map(fragments.map(b=>[b[0],b]));delta.clear();removed.clear()}
+for(let id of fragmentRemoved||[]){if(fragmentFull)fragmentFull.delete(id);else{delta.delete(id);removed.add(id)}}
+for(let b of fragmentDelta||[]){if(fragmentFull)fragmentFull.set(b[0],b);else{removed.delete(b[0]);delta.set(b[0],b)}}
+delete v.state.fragments;delete v.state.fragmentDelta;delete v.state.fragmentRemoved;
+if(state?.state&&v.state.openWorld)v.state={...state.state,...v.state};state=v;
+}else {events.push(v);if(events.length>50)events.shift()}}
 sock.close=()=>{if(closed)return;closed=true;sock.readyState=3;sock.emit('close');httpSessions.delete(token)}
 connectRoom(sock,{url:'/'+d.type+'/'+d.code+(d.type==='resume'?'?token='+encodeURIComponent(d.resume||''):'')})
 if(closed)return reply(404,{error:'部屋が見つからないか満員です'})
-let session={sock,t:Date.now(),take(){let a=events.splice(0);if(state)a.push(state);state=null;return a}};httpSessions.set(token,session)
+let session={sock,t:Date.now(),take(){let a=events.splice(0);if(state){if(fragmentFull){state.state.fragments=[...fragmentFull.values()];fragmentFull=null}else{if(delta.size)state.state.fragmentDelta=[...delta.values()];if(removed.size)state.state.fragmentRemoved=[...removed]}delta.clear();removed.clear();a.push(state)}state=null;return a}};httpSessions.set(token,session)
 return reply(200,{token,events:session.take()})
 }
 let token=(req.headers.authorization||'').replace(/^Bearer /,'');let session=httpSessions.get(token);if(!session)return reply(401,{error:'session ended'});session.t=Date.now()
@@ -104,9 +111,19 @@ reply(200,{events:session.take()})
 }
 setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close();for(let [code,r] of roomMap){for(let [id,d] of r.dormant)if(d.until<Date.now()){r.dormant.delete(id);if(d.player?.look.model)r.models.delete(d.player.look.model);for(let [k,v] of r.tokens)if(v===id)r.tokens.delete(k)}if(!r.s.openWorld&&!r.clients.size&&r.empty&&Date.now()-r.empty>90000)roomMap.delete(code)}},5000)
 let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size)continue;for(let [id,u] of Object.entries(r.inputs))if(Date.now()-u.last>2000)r.inputs[id]={yaw:u.yaw,pitch:u.pitch,near:u.near,mic:u.mic,last:Date.now()};tick(r.s,r.inputs,1/30);if(seq%2===0){if(!r.s.openWorld){let packet=JSON.stringify({state:r.s});for(let c of r.clients.values())if(c.readyState===1&&c.bufferedAmount<262144)c.send(packet)}else{
-const {broken,collapsed,craters,damage,debris,volleys,collapseQueue,storms,...dynamic}=r.s;let revision=r.s.revision||0,staticState={broken,collapsed,craters};let num=v=>Math.round((v||0)*100)/100;
-let bits=debris.map(b=>[b.id,num(b.x),num(b.y),num(b.z),num(b.size),num(b.rx),num(b.rz),+!!b.wood,num(b.sx||b.size),num(b.sy||b.size),num(b.sz||b.size),b.kind||0]);
-let compactShots=dynamic.shots.map(({hit,life,nextFracture,nextDig,...a})=>a);let base={...dynamic,shots:compactShots};let packets=new Map();for(let c of r.clients.values()){if(c.readyState!==1||c.bufferedAmount>=262144)continue;let full=c.worldRevision!==revision,frag=full||seq%4===0,key=+full+':'+ +frag;if(!packets.has(key))packets.set(key,JSON.stringify({state:{...base,...(full?staticState:{}),...(frag?{fragments:bits}:{})}}));c.send(packets.get(key));c.worldRevision=revision}
+const {broken,collapsed,craters,mounds,damage,debris,volleys,collapseQueue,storms,...dynamic}=r.s;let revision=r.s.revision||0,staticState={broken,collapsed,craters,mounds};let num=v=>Math.round((v||0)*100)/100;
+const fragmentTick=seq%4===0;let bits=null,signatures=null;
+function getBits(){if(bits)return;bits=debris.filter(b=>!b.removed).map(b=>[b.id,num(b.x),num(b.y),num(b.z),num(b.size),num(b.rx),num(b.rz),+!!b.wood,num(b.sx||b.size),num(b.sy||b.size),num(b.sz||b.size),b.kind||0,b.structure||null,+!!b.sleep]);signatures=new Map(bits.map(b=>[b[0],JSON.stringify(b)]))}
+let compactShots=dynamic.shots.map(({hit,life,nextFracture,nextDig,...a})=>a),base={...dynamic,shots:compactShots};
+for(let c of r.clients.values()){
+ if(c.readyState!==1||c.bufferedAmount>=262144)continue;
+ let full=c.worldRevision!==revision,sendFragment=full||fragmentTick||!c.fragmentState,state={...base,...(full?staticState:{})};
+ if(sendFragment){getBits();if(!c.fragmentState||seq%300===0){state.fragments=bits}
+ else{let changed=bits.filter(b=>c.fragmentState.get(b[0])!==signatures.get(b[0])),gone=[...c.fragmentState.keys()].filter(id=>!signatures.has(id));if(changed.length)state.fragmentDelta=changed;if(gone.length)state.fragmentRemoved=gone}
+ c.fragmentState=signatures}
+ c.send(JSON.stringify({state}));c.worldRevision=revision
+}
+
 }}}seq++},1000/30)
 setInterval(()=>{for(let c of ws.clients){if(c.alive===false)c.terminate();else{c.alive=false;c.ping()}}},30000)
 ws.on('connection',c=>{c.alive=true;c.on('pong',()=>c.alive=true)})
