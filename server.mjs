@@ -4,12 +4,12 @@ import crypto from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {WebSocketServer} from 'ws'
 import {initial,player,spawn,attack,tick,block,clamp,dist,powers,terrain} from './sim.mjs'
-const roomMap=new Map(),maxRooms=24,httpSessions=new Map()
+const roomMap=new Map(),maxRooms=24,httpSessions=new Map();let lastSourceCheck=0
 const server=http.createServer((req,res)=>{
 const path=new URL(req.url,'http://local').pathname
 if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin')}
 if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
-if(path==='/api/check-source'&&req.method==='POST'){let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
+if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
 
 if(path.startsWith('/api/'))return httpApi(req,res,path);
 if(path==='/healthz'){res.writeHead(200);return res.end('ok')}
@@ -47,7 +47,7 @@ if(d.look)p.look=appearance(d.look)
 if(d.u)r.inputs[id]=input(d.u)
 if(typeof d.attack==='string'){if(r.inputs[id])p.yaw=r.inputs[id].yaw;attack(r.s,p,d.attack)}
 if(d.admin&&r.host===id)admin(r,d.admin)
-if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
+if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){p.talk=Number.isFinite(d.level)?clamp(d.level,0,1):.3;for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
 }catch{}})
 sock.on('close',()=>{r.clients.delete(id);delete r.s.players[id];delete r.inputs[id];if(!r.clients.size)roomMap.delete(code);else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
 }

@@ -5,14 +5,14 @@ export const faceNames=['標準','丸顔','細面','面長','逆三角','四角'
 export const lowerNames=['パンツ','プリーツスカート','ショートパンツ','ロングスカート','ワイドパンツ','タイトスカート']
 export const shoes=['スニーカー','ブーツ','ローファー','厚底','ショートブーツ']
 export const accessories=['なし','眼鏡','リボン','ヘッドホン','ヘアピン','ネックレス']
-const sphere=new T.SphereGeometry(.5,24,16),cylinder=new T.CylinderGeometry(.5,.5,1,16),box=new T.BoxGeometry(),materials=new Map()
+const sphere=new T.SphereGeometry(.5,16,10),cylinder=new T.CylinderGeometry(.5,.5,1,16),box=new T.BoxGeometry(),materials=new Map()
 function mat(c){if(!materials.has(c))materials.set(c,new T.MeshStandardMaterial({color:c,roughness:.94}));return materials.get(c)}
 function group(p,x=0,y=0,z=0){let g=new T.Group();p.add(g);g.position.set(x,y,z);return g}
 function m(p,c,x,y,z,w,h,d,geo=sphere){let a=new T.Mesh(geo,mat(c));p.add(a);a.position.set(x,y,z);a.scale.set(w,h,d);return a}
-function lathe(points){return new T.LatheGeometry(points.map(([r,y])=>new T.Vector2(r,y)),24)}
+function lathe(points){return new T.LatheGeometry(points.map(([r,y])=>new T.Vector2(r,y)),18)}
 const torso=lathe([[.12,-.35],[.20,-.23],[.17,-.08],[.22,.10],[.255,.22],[.19,.31],[.09,.36]])
 const limb=lathe([[.065,-.5],[.084,-.39],[.092,-.13],[.11,.22],[.09,.42],[.05,.5]])
-function tapered(p,c,points,r=.075,flat=.65){let curve=new T.CatmullRomCurve3(points.map(v=>new T.Vector3(...v))),n=12,seg=9,positions=[],indices=[]
+function tapered(p,c,points,r=.075,flat=.65){let curve=new T.CatmullRomCurve3(points.map(v=>new T.Vector3(...v))),n=9,seg=7,positions=[],indices=[]
 for(let i=0;i<=n;i++){let t=i/n,x=curve.getPoint(t),dir=curve.getTangent(t),right=new T.Vector3(0,0,1).cross(dir).normalize();if(right.length()<.1)right.set(1,0,0);let normal=dir.clone().cross(right).normalize(),rad=r*(.75+.25*Math.sin(t*Math.PI))*(1-Math.pow(t,4)*.98)
 for(let j=0;j<seg;j++){let a=j/seg*Math.PI*2,vec=x.clone().addScaledVector(right,Math.cos(a)*rad).addScaledVector(normal,Math.sin(a)*rad*flat);positions.push(...vec.toArray());if(i<n){let a=i*seg+j,b=i*seg+(j+1)%seg;indices.push(a,b,b+seg,a,b+seg,a+seg)}}}
 let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();let obj=new T.Mesh(geo,mat(c));p.add(obj);return obj}

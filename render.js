@@ -36,13 +36,14 @@ const trunk=new T.InstancedMesh(new T.CylinderGeometry(.20,.37,1,9),new T.MeshLa
 function town(p,s){let i=Math.round(p.x/48),j=Math.round(p.z/48),key=[i,j,Math.floor(p.y/15),Object.keys(s.broken).length,Object.keys(s.craters||{}).length].join('/')
 let gk=JSON.stringify(s.craters||{});if(gk!==groundKey){groundKey=gk;paintGround(s)}
 if(region!==key){region=key;buildings.count=roofs.count=trees.count=trunk.count=roads.count=rubble.count=0
+let damaged=new Set(Object.keys(s.broken).map(k=>k.split(':')[0]));
 for(let x=i-16;x<=i+16;x++)for(let z=j-16;z<=j+16;z++){let b=building(x,z),base=b.base,biome=zone(b.x,b.z),d=Math.hypot(b.x-p.x,b.z-p.z)
 if(biome==='city'&&Math.abs(base)<.01)add(roads,b.x,-.04,b.z,48,.06,48)
 if(!b.h){if(biome==='lake')continue;for(let a=0;a<(biome==='city'?4:7);a++){let tx=b.x+hash(x,z,a)*34-17,tz=b.z+hash(x,z,a+15)*34-17,h=6+hash(x,z,a)*12,y=terrain(tx,tz,s);if(y>700)continue;add(trunk,tx,y+h*.21,tz,1,h*.42,1);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09))}continue}
 let color=[0xc3cee9,0xfce4ca,0x8eaccf,0xf6f6ff][Math.floor(hash(x,z,4)*4)],floors=Math.ceil(b.h/3),step=b.w/2,collapse=s.collapsed?.[b.id]??floors,top=Math.min(floors,collapse)
 if(s.broken[b.id])continue
 // detailed exterior, door and floor slabs within 110 m; distant structures are merged.
-if(d<112||Object.keys(s.broken).some(k=>k.startsWith(b.id+':'))&&d<320){
+if(d<112||damaged.has(b.id)&&d<320){
 let low=Math.max(0,Math.floor((p.y-base)/3)-6),high=Math.min(top,Math.floor((p.y-base)/3)+14)
 if(low>0)add(buildings,b.x,base+3*low/2,b.z,b.w*2,3*low,b.w*2,color)
 for(let f=low;f<high;f++)for(let ix=0;ix<4;ix++)for(let iz=0;iz<4;iz++){
@@ -76,18 +77,22 @@ g.rotation.x=q.stun?Math.sin(s.time*11)*1.1:q.pose==='寝る'?1.57:0
 g.position.y=q.pose==='座る'?.28:q.pose==='寝る'?.24:.84+Math.abs(walk)*.07
 legs[0].rotation.x=q.pose==='座る'?-1.4:walk;legs[1].rotation.x=q.pose==='座る'?-1.4:-walk-(q.act==='蹴る'?hit*1.65:0)
 arms[0].rotation.x=q.guard?-2.3:-walk;arms[1].rotation.x=q.guard?-2.3:q.pose==='手を振る'?-2.7:walk-hit*1.8
-tail.rotation.x=.12+Math.abs(walk)*.45;if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=q.mic? .014+.035*Math.abs(Math.sin(s.time*25)):.014;for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
+tail.rotation.x=.12+Math.abs(walk)*.45;if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
 if(edit){if(previewKey!==JSON.stringify(edit)){if(preview)scene.remove(preview.root);preview=avatar(edit);previewKey=preview.key}
-preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,1,2.12);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
+preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,.95,2.65);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
 else{if(preview)preview.root.visible=false;cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=5.1
 for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(b){l=k-.2;break}}
 let offset=Math.min(.78,l*.2);cam.position.set(p.x-x*l-z*offset,p.y+1.4+pitch*l,p.z-z*l+x*offset);cam.lookAt(p.x+x*2-z*offset,p.y+1.1-pitch*2,p.z+z*2+x*offset);if(l<1&&people[id])people[id].root.visible=false}
-for(let e of s.fx){if(e.t<last||dist(e,p)>170)continue;let rubble=e.type==='崩壊'||e.type==='建物崩落';for(let i=0;i<(rubble?34:12);i++){let n=rubble?1+Math.random()*3:.12,v=mesh(scene,rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*19-9,y:Math.random()*17,z:Math.random()*19-9})}}
-last=s.time+.00001;parts=parts.filter(a=>{a.t-=dt;a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
-renderer.render(scene,cam);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:fixed;pointer-events:none;transform:translate(-50%,-100%);font-size:14px;background:#10223dcc;padding:3px 8px;border-radius:4px';document.body.append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z<0)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';node.textContent=q.look.name+'  '+q.hp+' HP'}}
+const effectColors={引力:0x3199ff,斥力:0xff4b3b,合成弾:0xbb6bff,衝撃波:0xffe6ad,時間停止:0xd7e6ff,重力波:0x9369fa,障壁:0x72d6ff,念動力:0x7c8dff,回復:0x73ff98,修復:0x73ff98,飛行:0x69e7ff,瞬間移動:0x98eaff,超強打:0xffc554}
+for(let e of s.fx){if(e.t<last||dist(e,p)>520)continue;let rubble=e.type==='崩壊'||e.type==='建物崩落',color=effectColors[e.type]??(rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47)
+if(effectColors[e.type]){let mat=new T.MeshBasicMaterial({color,transparent:true,opacity:.82,depthWrite:false,side:T.DoubleSide}),ring=new T.Mesh(new T.TorusGeometry(1,.038,7,40),mat);scene.add(ring);ring.position.set(e.x,e.y+1,e.z);ring.rotation.x=-Math.PI/2;let range={衝撃波:160,引力:150,斥力:240,重力波:90,合成弾:90,時間停止:65,念動力:100}[e.type]||4;parts.push({v:ring,t:.65,max:.65,range,ring:true})
+if(['合成弾','引力','斥力','障壁'].includes(e.type)){let orb=new T.Mesh(new T.SphereGeometry(1,18,12),new T.MeshBasicMaterial({color,transparent:true,opacity:.36,depthWrite:false}));scene.add(orb);orb.position.set(e.x+Math.sin(e.yaw)*2,e.y+1.3,e.z-Math.cos(e.yaw)*2);parts.push({v:orb,t:.65,max:.65,range:e.type==='障壁'?2:6,ring:true,orb:true,dx:e.type==='合成弾'?Math.sin(e.yaw)*250:0,dz:e.type==='合成弾'?-Math.cos(e.yaw)*250:0})}}
+for(let i=0;i<(rubble?34:12);i++){let n=rubble?1+Math.random()*3:.12,v=mesh(scene,color,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*19-9,y:Math.random()*17,z:Math.random()*19-9})}}
+last=s.time+.00001;parts=parts.filter(a=>{a.t-=dt;if(a.ring){let f=1-a.t/a.max;a.v.scale.setScalar(.3+a.range*(a.orb?.6:1)*f);a.v.material.opacity=(1-f)*.8;if(a.orb){a.v.position.x+=(a.dx||0)*dt;a.v.position.z+=(a.dz||0)*dt}if(a.t<=0){scene.remove(a.v);a.v.geometry.dispose();a.v.material.dispose();return false}return true}a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<terrain(a.v.position.x,a.v.position.z,s)){scene.remove(a.v);return false}return true})
+renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:fixed;pointer-events:none;transform:translate(-50%,-100%);font-size:14px;background:#10223dcc;padding:3px 8px;border-radius:4px';document.body.append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z< -1)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';node.textContent=q.look.name+'  '+q.hp+' HP'}}
 function software(canvas){
 const ctx=canvas.getContext('2d'),v=new T.Vector3()
-return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render(){
+return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render(_scene,_cam,s){
 const w=canvas.width,h=canvas.height;cam.updateMatrixWorld();scene.updateMatrixWorld()
 const focal=h*.5/Math.tan(cam.fov*Math.PI/360),cx=w*(cam.view?.enabled?.27:.5)
 let queue=[]
@@ -95,7 +100,7 @@ function project(x,y,z){v.set(x,y,z).applyMatrix4(cam.matrixWorldInverse);let k=
 let horizon=clampH(h/2+focal*cam.matrixWorldInverse.elements[6]/cam.matrixWorldInverse.elements[5]);function clampH(x){return Math.max(0,Math.min(h,x))};let bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,sky.getStyle());bg.addColorStop(.42,'#fcdac1');bg.addColorStop(.43,'#b7c5d5');bg.addColorStop(1,'#55647b');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);ctx.fillStyle='#53657b';ctx.fillRect(0,horizon,w,h)
 function poly(a,col){if(a.some(p=>p[3]<.08))return;ctx.fillStyle=col;ctx.beginPath();for(let p of a)ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.fill()}
 let X=Math.round(cam.position.x/48)*48,Z=Math.round(cam.position.z/48)*48
-for(let x=X-240;x<=X+240;x+=48)for(let z=Z-240;z<=Z+240;z+=48){let pts=[[6,6],[42,6],[42,42],[6,42]].map(([a,b])=>project(x+a,terrain(x+a,z+b),z+b));poly(pts,zone(x,z)==='city'?'#d9e3ef':zone(x,z)==='lake'?'#6b9cbc':'#a2bfac')
+for(let x=X-240;x<=X+240;x+=48)for(let z=Z-240;z<=Z+240;z+=48){let pts=[[6,6],[42,6],[42,42],[6,42]].map(([a,b])=>project(x+a,terrain(x+a,z+b,s),z+b));poly(pts,zone(x,z)==='city'?'#d9e3ef':zone(x,z)==='lake'?'#6b9cbc':'#a2bfac')
 for(let i=0;i<48;i+=8)for(let r of [0,1])poly([[i,0],[i+4,0],[i+4,.15],[i,.15]].map(([a,b])=>project(x+(r?a:b),0,z+(r?b:a))),'#ffdf98')}
 for(let n=0;n<buildings.count;n++){let a=buildings.instanceMatrix.array,i=n*16,x=a[i+12],z=a[i+14],y=a[i+5],bottom=a[i+13]-y/2,b=a[i]/2,p=project(x,bottom,z);if(p[3]<0||p[3]>290||p[0]+b*p[2]*2<0||p[0]-b*p[2]*2>w)continue
 queue.push([p[3],()=>{let corners=[[-b,-b],[b,-b],[b,b],[-b,b]]
@@ -104,7 +109,21 @@ function face(u,t){return project(x+dx+(ex-dx)*u,bottom+t,z+dz+(ez-dz)*u)}
 poly([face(0,0),face(1,0),face(1,y),face(0,y)],j%2?'#75859b':'#acbcd0')
 for(let r=0;r<y;r+=4)for(let k=0;k<5;k++){let l=k*.2+.03;poly([face(l,r+.5),face(l+.14,r+.5),face(l+.14,r+2.6),face(l,r+2.6)],(r+k+n)%5?'#3e5272':'#ffe1a6')}}
 if(cam.position.y>bottom+y)poly(corners.map(([a,b])=>project(x+a,bottom+y,z+b)),'#edf4ff') }])}
+for(let n=0;n<trunk.count;n++){let a=trunk.instanceMatrix.array,i=n*16,x=a[i+12],z=a[i+14],y=a[i+13],p=project(x,y,z),base=project(x,y-a[i+5]/2,z);if(p[3]<1||p[3]>220||p[0]<-60||p[0]>w+60)continue
+queue.push([p[3],()=>{let k=p[2],hh=a[i+5]*2.1;ctx.fillStyle='#6a5141';ctx.fillRect(base[0]-k*.45,base[1]-hh*k*.55,k*.9,hh*k*.55);for(let j=0;j<3;j++){let top=project(x,y+hh*(.27+j*.23),z),width=k*hh*(.24-j*.04);poly([[top[0],top[1]-hh*k*.22,0,p[3]],[top[0]-width,top[1]+hh*k*.18,0,p[3]],[top[0]+width,top[1]+hh*k*.18,0,p[3]]],['#376454','#47765a','#5b8769'][j])}}])}
 for(let c of cubes)if(c.visible){let [x,y,k,d]=project(...c.position.toArray());if(d>0)queue.push([d,()=>{ctx.save();ctx.translate(x,y);ctx.rotate(.35);ctx.fillStyle='#18e4eadb';ctx.strokeStyle='white';ctx.lineWidth=2;ctx.fillRect(-k/2,-k/2,k,k);ctx.strokeRect(-k/2,-k/2,k,k);ctx.restore()}])}
-for(let a of [...Object.values(people),preview].filter(Boolean))if(a.root.visible)a.root.traverse(m=>{if(!m.isMesh)return;let e=m.matrixWorld.elements,[x,y,k,d]=project(e[12],e[13],e[14]);if(d<.1)return;let sw=k*Math.hypot(e[0],e[1],e[2]),sh=k*Math.hypot(e[4],e[5],e[6]);queue.push([d,()=>{ctx.save();ctx.translate(x,y);ctx.rotate(-Math.atan2(e[1],e[0]));ctx.fillStyle=m.material.color?.getStyle()||'#999';ctx.beginPath();ctx.ellipse(0,0,sw*.53,sh*.53,0,0,Math.PI*2);ctx.fill();ctx.restore()}])})
-queue.sort((a,b)=>b[0]-a[0]);for(let [,fn] of queue)fn()
+// CPU renderer projects the actual avatar mesh triangles when WebGL2 is unavailable.
+for(let a of [...Object.values(people),preview].filter(Boolean))if(a.root.visible){
+let e=a.root.matrixWorld.elements,center=project(e[12],e[13]+.85,e[14]);if(center[3]<.1||center[3]>100||center[0]<-100||center[0]>w+100)continue
+queue.push([center[3],()=>{let triangles=[],normal=new T.Vector3(),ab=new T.Vector3(),ac=new T.Vector3(),pa=new T.Vector3(),pb=new T.Vector3(),pc=new T.Vector3(),light=new T.Vector3(-.45,.85,.38).normalize()
+a.root.traverse(m=>{if(!m.isMesh||!m.visible)return;let geo=m.geometry,pos=geo.attributes.position,idx=geo.index,verts=[],world=[],col=m.material.color||new T.Color('#999'),double=m.material.side===T.DoubleSide
+for(let i=0;i<pos.count;i++){let v=new T.Vector3().fromBufferAttribute(pos,i).applyMatrix4(m.matrixWorld);world.push(v);verts.push(project(v.x,v.y,v.z))}
+let count=idx?idx.count:pos.count
+for(let i=0;i<count;i+=3){let ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2,A=verts[ia],B=verts[ib],C=verts[ic];if(!A||!B||!C||Math.min(A[3],B[3],C[3])<.08)continue
+let cross=(B[0]-A[0])*(C[1]-A[1])-(B[1]-A[1])*(C[0]-A[0]);if((cross>=0&&!double)||Math.abs(cross)<.05)continue
+ab.subVectors(world[ib],world[ia]);ac.subVectors(world[ic],world[ia]);normal.crossVectors(ab,ac).normalize();let shade=.64+.36*Math.max(0,normal.dot(light)),color=col.clone().multiplyScalar(shade).getStyle();triangles.push([(A[3]+B[3]+C[3])/3,A,B,C,color])}})
+triangles.sort((a,b)=>b[0]-a[0]);for(let [d,A,B,C,color] of triangles){ctx.fillStyle=ctx.strokeStyle=color;ctx.lineWidth=.65;ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.lineTo(C[0],C[1]);ctx.closePath();ctx.fill();ctx.stroke()}
+}])
+}
+queue.sort((a,b)=>b[0]-a[0]);for(let [,fn] of queue)fn();for(let a of parts){let pt=project(...a.v.position.toArray());if(pt[3]<.1||pt[3]>520)continue;ctx.strokeStyle=ctx.fillStyle=a.v.material.color?.getStyle()||'#fff';ctx.globalAlpha=a.ring?Math.max(0,a.t/a.max)*.8:Math.max(0,a.t);ctx.beginPath();let r=Math.min(w*2,Math.max(1,a.v.scale.x*pt[2]));if(a.ring){ctx.ellipse(pt[0],pt[1],r,a.orb?r:r*.24,0,0,Math.PI*2);ctx.lineWidth=2;ctx.stroke()}else{ctx.arc(pt[0],pt[1],r,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1}if(snowCloud.visible){ctx.fillStyle="#ffffffcc";for(let i=0;i<snowPositions.length;i+=3){let pt=project(snowCloud.position.x+snowPositions[i],snowCloud.position.y+snowPositions[i+1],snowCloud.position.z+snowPositions[i+2]);if(pt[3]>.2&&pt[3]<35){ctx.beginPath();ctx.arc(pt[0],pt[1],Math.min(5,Math.max(.7,pt[2]*.045)),0,Math.PI*2);ctx.fill()}}}
 }}}

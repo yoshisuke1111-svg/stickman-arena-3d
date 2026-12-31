@@ -34,7 +34,7 @@ export function breakAt(s,b,force=1){if(!b)return;if(!b.key)b=piece(b,b.x-b.w+.1
 if(brokenPiece(s,b,b.ix,b.iz,b.f))return;s.broken[b.key]=1;effect(s,{x:b.px,y:b.py,z:b.pz},'崩壊')
 let gone=0;for(let [x,z] of [[0,0],[0,3],[3,0],[3,3]])if(brokenPiece(s,b,x,z,b.f))gone++
 if(gone>=3&&!s.broken[b.id+':collapse,'+b.f]){s.broken[b.id+':collapse,'+b.f]=1;(s.collapsed??={})[b.id]=Math.min(s.collapsed[b.id]??Infinity,b.f);effect(s,{x:b.x,y:b.base+b.f*3,z:b.z},'建物崩落')}}
-function effect(s,p,type){s.fx.push({x:p.x,y:p.y||0,z:p.z,t:s.time,type});if(s.fx.length>48)s.fx.shift()}
+function effect(s,p,type){s.fx.push({x:p.x,y:p.y||0,z:p.z,t:s.time,type,yaw:p.yaw||0});if(s.fx.length>48)s.fx.shift()}
 function visible(s,p,q,d){for(let k=.35;k<d;k+=1){let f=k/d,b=block(s,p.x+(q.x-p.x)*f,p.z+(q.z-p.z)*f,p.y+(q.y-p.y)*f+.8);if(b)return false}return true}
 const attackData={殴る:[1.4,19,8,12],蹴る:[1.8,28,10,16],投げ:[1.27,23,19,15],衝撃波:[160,180,85,34],引力:[150,-72,12,8],斥力:[240,240,115,40],合成弾:[500,300,145,60],念動力:[100,75,60,20],超強打:[5,300,145,45],重力波:[90,8,115,22],時間停止:[65,0,0,0],突進:[25,100,24,23]}
 export function attack(s,p,a){if(!p||p.cool>0||p.dead||p.freeze>0||p.stun>.08)return
@@ -66,7 +66,7 @@ export function tick(s,inputs,dt){
 s.time+=dt;s.fx=s.fx.filter(e=>e.t>s.time-1.1)
 for(let [k,t] of Object.entries(s.taken))if(t<=s.time)delete s.taken[k]
 for(let p of Object.values(s.players)){
-let u=inputs[p.id]||{}
+let u=inputs[p.id]||{};p.talk=Math.max(0,(p.talk||0)-dt*2)
 if(p.dead){if(s.time>=p.dead)spawn(p);continue}
 if(p.hp<=0){p.dead=s.time+s.rules.respawn;continue}
 for(let k of ['cool','stun','freeze','fly','shield','anim'])p[k]=Math.max(0,(p[k]||0)-dt)
