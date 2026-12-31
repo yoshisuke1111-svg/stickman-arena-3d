@@ -38,10 +38,10 @@ $('patch').oninput=resetReview;$('discard').onclick=resetReview;
 $('inspect').onclick=()=>task(()=>inspect());$('undo').onclick=()=>task(()=>inspect(null,true));
 $('example').onclick=()=>{if($('patch').value&&!confirm('修正データを記入例で上書きしますか？'))return;resetReview();$('patch').value='@@ 年末2026\n@@ メモ 部分修正の例\n@@ 置換 '+(state.selected?.path||'main.js')+'\n@@ 検索\nここに更新前のコード\n@@ コード\nここに更新後のコード'};
 $('promptCopy').onclick=()=>task(async()=>{const f=state.selected,s=selection();await copy(format+(f?'\n対象 '+f.path+'\n版 '+f.sha+(s?'\n選択コード:\n'+s:'') :''));status('修正依頼の書式をコピーしました')});
-async function startSession(){const r=await api('session');state.csrf=r.csrf;state.canPublish=r.canPublish}
-async function commitReviewed(token){
+async function startSession(){const r=await api('session');state.csrf=r.csrf;state.canPublish=r.canPublish;const key=new URLSearchParams(location.hash.slice(1)).get('owner');if(key){const a=await api('access',{key});state.canPublish=a.canPublish;history.replaceState(null,'',location.pathname+location.search)}}
+async function commitReviewed(){
  if(hasLocal())throw Error('未登録の編集を先に処理してください');const r=review;if(!r)throw Error('もう一度確認してください');
- report('GitHubに保存中…');const result=await api('publish',{...r.input,hash:r.hash,confirm:BRANCH,...(token?{token}:{})});
+ report('GitHubに保存中…');const result=await api('publish',{...r.input,hash:r.hash,confirm:BRANCH});
  state.canPublish=result.canPublish;review=null;$('review').hidden=true;
  if(r.input.source===$('patch').value)$('patch').value='';
  const msg='GitHubに保存しました: '+result.sha+'。公開完了は上部のRenderデプロイ状況で確認してください。';
@@ -49,9 +49,7 @@ async function commitReviewed(token){
 }
 $('publish').onclick=()=>task(async()=>{
  if(hasLocal())throw Error('未登録の編集を先に処理してください');const r=review;if(!r)throw Error('もう一度確認してください');
- if(!state.canPublish){$('publishSummary').textContent=r.count+' ファイルを本番に反映します。';$('publishToken').value='';$('publishDialog').showModal();return}
+ if(!state.canPublish)throw Error('公開する場合は専用URLから開いてください');
  if(confirm('本番の '+r.count+' ファイルを公開しますか？'))await commitReviewed();
 });
-$('cancelPublish').onclick=()=>{$('publishToken').value='';$('publishDialog').close()};
-$('publishForm').onsubmit=e=>{e.preventDefault();const token=$('publishToken').value.trim();$('publishToken').value='';$('publishDialog').close();task(()=>commitReviewed(token))};
 task(async()=>{status('ファイル一覧を読み込み中…');await startSession();await load();status('')});

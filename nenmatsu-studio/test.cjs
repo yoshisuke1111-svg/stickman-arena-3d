@@ -39,18 +39,21 @@ async function mock(url,method='GET',data){
  }finally{global.fetch=realFetch}
  let calls=0;const cache=cachedGithub(async()=>{calls++;return {data:'ok'}});await cache.get('/git/ref/x');await cache.get('/git/ref/x');assert.equal(calls,1);cache.clear();await cache.get('/git/ref/x');assert.equal(calls,2);await assert.rejects(cache.get('/git/ref/x','PATCH'));
  const key='1'.repeat(64),sealed=cookieCipher(key).seal('owner-test');assert.equal(cookieCipher(key).open(sealed),'owner-test');assert.equal(cookieCipher('2'.repeat(64)).open(sealed),null);assert(!sealed.includes('owner-test'));
- let authCalls=0;const server=app({cookieKey:key,publicSvc:svc,authorize:async token=>{authCalls++;if(token!=='owner-test')throw Object.assign(Error('owner required'),{status:401});return svc}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
+ const accessKey='3'.repeat(64);
+ const server=app({cookieKey:key,publicSvc:svc,writer:svc,accessKey});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
  try{assert.equal((await fetch(base+'/healthz')).status,200);assert.equal((await fetch(base+'/')).status,200);assert.equal((await fetch(base+'/api/files')).status,200);
  const session=await fetch(base+'/api/session');assert.equal(session.status,200);const cookie=session.headers.get('set-cookie').split(';')[0],info=await session.json(),{csrf}=info,headers={cookie,'x-studio-csrf':csrf,'Content-Type':'application/json'};assert(!info.canPublish);assert.match(session.headers.get('set-cookie'),/HttpOnly; SameSite=Strict; Secure/);
  const files=await(await fetch(base+'/api/files?branch=main')).json();assert.equal(files.sha,head);const read=await(await fetch(base+'/api/file?path=main.js')).json();assert.equal(read.base,head);
  const data={base:head,source:'@@ 年末2026\n@@ 置換 main.js\n@@ 検索\nvalue=3\n@@ コード\nvalue=4'};
  assert.equal((await fetch(base+'/api/preview',{method:'POST',headers:{cookie},body:JSON.stringify(data)})).status,403);
  const preview=await fetch(base+'/api/preview',{method:'POST',headers,body:JSON.stringify(data)});assert.equal(preview.status,200);const {hash}=await preview.json();const oldWrites=writes;
- const publish=token=>fetch(base+'/api/publish',{method:'POST',headers,body:JSON.stringify({...data,hash,confirm:branch,token})});
- assert.equal((await publish()).status,401);assert.equal((await publish('wrong')).status,401);assert.equal(writes,oldWrites);
- const result=await publish('owner-test');assert.equal(result.status,200);assert((await result.json()).canPublish);assert.equal((await svc.read(p,head)).content,'export const value=4;');assert.equal(writes,oldWrites+1);assert.equal(authCalls,3);
+ const publish=()=>fetch(base+'/api/publish',{method:'POST',headers,body:JSON.stringify({...data,hash,confirm:branch})});
+ const access=key=>fetch(base+'/api/access',{method:'POST',headers,body:JSON.stringify({key})});
+ assert.equal((await publish()).status,401);assert.equal((await access('wrong')).status,401);assert.equal(writes,oldWrites);
+ const authorized=await access(accessKey);assert.equal(authorized.status,200);
+ const result=await publish();assert.equal(result.status,200);assert((await result.json()).canPublish);assert.equal((await svc.read(p,head)).content,'export const value=4;');assert.equal(writes,oldWrites+1);
  assert.equal((await publish()).status,409);assert((await(await fetch(base+'/api/session',{headers:{cookie}})).json()).canPublish);
- const saved=result.headers.get('set-cookie').split(';')[0];assert.match(result.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict; Max-Age=2592000/);assert(!saved.includes('owner-test'));
+ const saved=authorized.headers.get('set-cookie').split(';')[0];assert.match(authorized.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict; Max-Age=2592000/);assert(!saved.includes(accessKey));
  const remembered=await fetch(base+'/api/session',{headers:{cookie:saved}}),rememberInfo=await remembered.json();
  assert(rememberInfo.canPublish&&rememberInfo.persistent);
  const rememberedCookie=remembered.headers.get('set-cookie').split(';')[0],rememberHeaders={cookie:saved+'; '+rememberedCookie,'x-studio-csrf':rememberInfo.csrf,'Content-Type':'application/json'};

@@ -83,15 +83,17 @@ function cookieCipher(keyHex){
 }
 function ownerCookie(req){return (req.headers.cookie||'').match(/(?:^|;\s*)__Host-nenmatsu_publish=([A-Za-z0-9_-]+)(?:;|$)/)?.[1]}
 function app(options={}){
- const cache=require('./git-mirror.cjs').mirror({syntax,filePath}),publicSvc=options.publicSvc??cache,authorize=options.authorize??verifyOwner;
+ const cache=require('./git-mirror.cjs').mirror({syntax,filePath}),publicSvc=options.publicSvc??cache,writer=options.writer??cache;
+ const accessKey=options.accessKey??process.env.STUDIO_ACCESS_KEY,allowed=typeof accessKey==='string'&&/^[a-f0-9]{64}$/.test(accessKey)&&writer.writeEnabled!==false;
  const cipher=cookieCipher(options.cookieKey??process.env.STUDIO_COOKIE_KEY),sessions=new Map(),staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
  const newId=()=>crypto.randomBytes(32).toString('hex'),lifetime=3600000;
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});res.end(typeof data==='string'?data:JSON.stringify(data))}
  async function body(req){let a=[],n=0;for await(const b of req){n+=b.length;if(n>MAX)throw err(413,'送信サイズが大きすぎます');a.push(b)}try{const v=JSON.parse(Buffer.concat(a).toString('utf8'));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{throw err(400,'無効な入力')}}
  function guest(req,res){
   const now=Date.now();for(const [k,v] of sessions)if(v.expires<now)sessions.delete(k);
-  if(sessions.size>=128){const k=[...sessions].find(([,v])=>!v.personal&&!v.remembered)?.[0];if(k)sessions.delete(k);else throw err(429,'利用が混み合っています')}
-  const id=newId(),session={csrf:newId(),expires:now+lifetime,review:null,attempts:0,lastPreview:0,remembered:cipher.open(ownerCookie(req))};
+  if(sessions.size>=128){const k=[...sessions].find(([,v])=>!v.owner)?.[0];if(k)sessions.delete(k);else throw err(429,'利用が混み合っています')}
+  const id=newId(),session={csrf:newId(),expires:now+lifetime,review:null,attempts:0,lastPreview:0,owner:false};
+  const remembered=cipher.open(ownerCookie(req));session.owner=!!(allowed&&remembered&&safeEqual(remembered,accessKey));
   sessions.set(id,session);setTimeout(()=>sessions.delete(id),lifetime).unref();
   res.setHeader('Set-Cookie','studio='+id+'; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age='+lifetime/1000);return session;
  }
@@ -100,7 +102,7 @@ function app(options={}){
   let session=sessions.get(sid);if(session?.expires<=Date.now()){sessions.delete(sid);session=undefined}
   if(method==='GET'&&p==='/healthz')return send(res,200,{ok:true});
   if(method==='GET'&&Object.hasOwn(staticFiles,p))return send(res,200,fs.readFileSync(path.join(__dirname,staticFiles[p]),'utf8'),p==='/'?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
-  if(method==='GET'&&p==='/api/session'){session=session||guest(req,res);return send(res,200,{csrf:session.csrf,canPublish:!!(session.personal||session.remembered),persistent:cipher.enabled})}
+  if(method==='GET'&&p==='/api/session'){session=session||guest(req,res);return send(res,200,{csrf:session.csrf,canPublish:session.owner,persistent:cipher.enabled})}
   const svc=publicSvc,branch=LIVE;
   if(method==='GET'&&p==='/api/files'){const t=await svc.tree(branch);return send(res,200,{...t,files:t.files.filter(f=>f.mode==='100644'&&f.size<=1024*1024)})}
   if(method==='GET'&&p==='/api/file'){const t=await svc.tree(branch),p=filePath(u.searchParams.get('path'));if(!t.files.some(f=>f.path===p&&f.mode==='100644'&&f.size<=1024*1024))throw err(404,'編集対象ファイルが見つかりません');return send(res,200,{...await svc.read(p,t.sha),base:t.sha})}
@@ -113,25 +115,28 @@ function app(options={}){
     session.review={hash:preview.hash,expires:Date.now()+900000};return send(res,200,preview);
    }finally{session.previewBusy=false}
   }
+  if(method==='POST'&&p==='/api/access'){
+   if(!allowed)throw err(503,'公開機能の準備中です');
+   if(session.attempts++>=8)throw err(429,'ページを開き直してください');
+   const data=await body(req);
+   if(typeof data.key!=='string'||!safeEqual(data.key,accessKey))throw err(401,'専用URLが無効です');
+   session.owner=true;session.attempts=0;
+   if(cipher.enabled)res.setHeader('Set-Cookie',OWNER_COOKIE+'='+cipher.seal(accessKey)+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+OWNER_SECONDS);
+   return send(res,200,{canPublish:true});
+  }
+  if(method==='POST'&&p==='/api/check-publish'){
+   if(!session.owner)throw err(401,'専用URLから開いてください');
+   return send(res,200,await writer.checkWrite(branch));
+  }
   if(method==='POST'&&p==='/api/publish'){
-   const {token,...data}=await body(req),review=session.review;
+   if(!session.owner)throw err(401,'専用URLから開いてください');
+   const data=await body(req),review=session.review;
    if(!review||review.expires<Date.now()||review.hash!==data.hash)throw err(409,'変更内容を再確認してください');
    if(session.publishing)throw err(409,'公開中です');
    session.publishing=true;
    try{
-    let personal=session.personal,credential=session.remembered||token;
-    if(!personal){
-     if(session.attempts>=8)throw err(429,'公開権限の確認回数が上限です。ページを新しく開いてください');
-     session.attempts++;personal=await authorize(credential);
-     if(!personal)throw err(401,'公開には所有者のGitHub専用トークンが必要です');
-    }
-    session.review=null;const result=await personal.publish(branch,data,review.hash);
-    session.personal=personal;session.attempts=0;
-    if(credential&&cipher.enabled&&!session.remembered){session.remembered=credential;res.setHeader('Set-Cookie',OWNER_COOKIE+'='+cipher.seal(credential)+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+OWNER_SECONDS)}
+    session.review=null;const result=await writer.publish(branch,data,review.hash);
     cache.clear();return send(res,200,{...result,canPublish:true});
-   }catch(e){
-    if(e.status===401){session.personal=null;session.remembered=null;res.setHeader('Set-Cookie',OWNER_COOKIE+'=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0')}
-    throw e;
    }finally{session.publishing=false}
   }
   throw err(404,'ページがありません');
