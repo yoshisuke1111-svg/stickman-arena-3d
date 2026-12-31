@@ -70,7 +70,7 @@ async function verifyOwner(token){
  return svc;
 }
 function app(options={}){
- const cache=cachedGithub(github('')),publicSvc=options.publicSvc??service(cache.get),authorize=options.authorize??verifyOwner;
+ const cache=require('./git-mirror.cjs').mirror({syntax,filePath}),publicSvc=options.publicSvc??cache,authorize=options.authorize??verifyOwner;
  const sessions=new Map(),staticFiles={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
  const newId=()=>crypto.randomBytes(32).toString('hex'),lifetime=3600000;
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});res.end(typeof data==='string'?data:JSON.stringify(data))}

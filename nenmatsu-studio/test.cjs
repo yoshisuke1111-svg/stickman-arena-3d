@@ -52,4 +52,5 @@ async function mock(url,method='GET',data){
  const newGuest=await(await fetch(base+'/api/session')).json();assert(!newGuest.canPublish);assert.equal((await fetch(base+'/api/publish',{method:'POST',body:'{}'})).status,403);
  }finally{server.close()}
  console.log('PASS: anonymous editor, preview without credentials, owner-only publish, CSRF, cache, replay protection');
+ await require('./mirror-test.cjs');
 })().catch(e=>{console.error(e);process.exitCode=1});
