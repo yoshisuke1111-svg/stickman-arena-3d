@@ -1,0 +1,100 @@
+import * as T from 'three'
+import {hash,building,cube,block,dist} from './sim.mjs'
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.05,2200)
+let renderer,sky=new T.Color(0x93c6ec),sun=new T.DirectionalLight(0xffdfba,2.35),hemi=new T.HemisphereLight(0xfff7fa,0x8f91ab,1.8)
+sun.position.set(-100,160,80);scene.add(sun,hemi);scene.background=sky;scene.fog=new T.FogExp2(sky,.0027)
+const box=new T.BoxGeometry(),ball=new T.SphereGeometry(.5,16,12),cone=new T.CylinderGeometry(.31,.51,1,16),mats={}
+function mesh(parent,color,x,y,z,w,h,d,geo=box){let mat=color.isMaterial?color:mats[color]??=new T.MeshLambertMaterial({color});let o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(w,h,d);parent.add(o);return o}
+function group(parent,x=0,y=0,z=0){let g=new T.Group();parent.add(g);g.position.set(x,y,z);return g}
+function texture(draw,n=512){let c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'));let t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4;return t}
+const street=texture(c=>{function rect(col,...a){c.fillStyle=col;c.fillRect(...a)}
+rect('#d2dbea',0,0,512,512);rect('#8c95a6',0,0,512,80);rect('#8c95a6',0,432,512,80);rect('#8c95a6',0,0,80,512);rect('#8c95a6',432,0,80,512)
+for(let i of [0,454]){rect('#49566b',0,i,512,58);rect('#49566b',i,0,58,512)}
+for(let i=88;i<430;i+=43){rect('#ffe6ab',i,0,21,2);rect('#ffe6ab',0,i,2,21)}
+for(let i=0;i<49;i+=9)for(let j of [65,426])for(let k of [i,504-i]){rect('#eee',j,k,20,5);rect('#eee',k,j,5,20)}
+for(let i=0;i<8000;i++)rect('#18203312',Math.random()*512,Math.random()*512,2,2)})
+street.repeat.set(220,220);mesh(scene,new T.MeshLambertMaterial({map:street}),0,-.5,0,10560,1,10560)
+const windows=texture(c=>{c.fillStyle='#a3b3c7';c.fillRect(0,0,512,512);for(let y=0;y<8;y++){c.fillStyle='#66748c';c.fillRect(0,y*64,512,7);for(let x=0;x<7;x++){c.fillStyle=Math.random()<.26?'#ffe1a4':'#394f6c';c.fillRect(8+x*73,y*64+14,58,39);c.fillStyle='#ffffff42';c.fillRect(8+x*73,y*64+14,58,5);c.fillRect(36+x*73,y*64+14,2,39)}}})
+const facade=new T.MeshLambertMaterial({map:windows})
+facade.onBeforeCompile=s=>s.vertexShader=s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n#ifdef USE_INSTANCING\nvMapUv.y*=max(1.,floor(length(instanceMatrix[1].xyz)/24.+.5));\n#endif')
+const buildings=new T.InstancedMesh(box,facade,1200),roofs=new T.InstancedMesh(box,new T.MeshLambertMaterial({color:0xf2f7ff}),1200),trees=new T.InstancedMesh(new T.ConeGeometry(1,1,8),new T.MeshLambertMaterial({color:0x327477}),4000)
+for(let m of [buildings,roofs,trees]){scene.add(m);m.frustumCulled=false}
+const o=new T.Object3D()
+function add(m,x,y,z,w,h,d,color){o.position.set(x,y,z);o.scale.set(w,h,d);o.updateMatrix();if(color)m.setColorAt(m.count,new T.Color(color));m.setMatrixAt(m.count++,o.matrix)}
+let previousBroken,region='',cubes=[],people={},parts=[],last=-1
+let glass=new T.MeshBasicMaterial({color:0x00faff,transparent:true,opacity:.68}),edge=new T.EdgesGeometry(box),line=new T.LineBasicMaterial({color:0xffffff})
+function town(p,s){let i=Math.round(p.x/48),j=Math.round(p.z/48),key=[i,j,Object.keys(s.broken).length].join('/')
+if(region!==key||previousBroken!==s.broken&&Object.keys(s.broken).length&&s.players.solo){previousBroken=s.broken;region=key;buildings.count=roofs.count=trees.count=0
+for(let x=i-16;x<=i+16;x++)for(let z=j-16;z<=j+16;z++){let b=building(x,z)
+if(!b.h){for(let a=0;a<10;a++)add(trees,b.x+hash(x,z,a)*28-14,3,b.z+hash(x,z,a+15)*28-14,2.4,7+hash(x,z,a)*5,2.4);continue}
+if(s.broken[b.id]){for(let k=0;k<6;k++)add(trees,b.x+hash(x,z,k)*14-7,.3,b.z+hash(x,z,k+6)*14-7,2,.75,2);continue}
+add(buildings,b.x,b.h/2,b.z,b.w*2,b.h,b.w*2,[0xc3cee9,0xfce4ca,0x8eaccf,0xf6f6ff][Math.floor(hash(x,z,4)*4)])
+add(roofs,b.x,b.h+.05,b.z,b.w*2+.6,.25,b.w*2+.6)}
+for(let m of [buildings,roofs,trees]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
+let n=0;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++){let c=cube(i+a,j+b),v=cubes[n++];if(!v){v=mesh(scene,glass,0,0,0,1,1,1);v.add(new T.LineSegments(edge,line));mesh(v,0x00badb,0,0,0,.52,.52,.52);cubes.push(v)}v.userData=c;v.position.set(c.x,1,c.z)}}
+for(let v of cubes){v.visible=!s.taken[v.userData.id];v.rotation.set(.35,s.time,.36);v.position.y=1.15+.19*Math.sin(s.time*2)}}
+function avatar(a){let root=group(scene),g=group(root,0,.84),hair=a.hair,coat=a.coat,skin=a.skin,trim=a.trim
+mesh(g,coat,0,.18,0,.54,.67,.37,cone);mesh(g,trim,0,.46,0,.55,.13,.43,ball)
+mesh(g,trim,.13,.27,.21,.095,.36,.035).rotation.z=.15
+let head=group(g,0,.73,0);mesh(head,skin,0,0,0,.49,.5,.44,ball)
+mesh(head,hair,0,.075,-.062,.55,.51,.49,ball)
+for(let i=-4;i<=4;i++){let f=mesh(head,hair,i*.051,.163+.025*Math.cos(i),.13-Math.abs(i)*.012,.125,.245+.05*Math.cos(i*3),.18,ball);f.rotation.z=i*.08+.25}
+let arms=[],legs=[],tail=group(g,0,.81,-.17)
+for(let side of [-1,1]){let x=side*.097
+mesh(head,0x272033,x,-.02,.206,.065,.098,.027,ball);mesh(head,a.eye,x,-.026,.218,.046,.067,.013,ball);mesh(head,0xffffff,x-.008,-.003,.226,.017,.022,.01,ball)
+mesh(head,hair,side*.224,.006,.074,.092,.34,.17,ball)
+if(a.style===2||a.style===3)mesh(tail,hair,side*.225,-.29,0,.16,.74,.22,ball).rotation.z=side*.16
+let arm=group(g,side*.25,.35,0);arms.push(arm);mesh(arm,coat,0,-.19,0,.16,.49,.19,ball);mesh(arm,skin,0,-.45,0,.14,.17,.15,ball);arm.rotation.z=side*.13
+let leg=group(g,side*.12,-.05,0);legs.push(leg);mesh(leg,a.pants,0,-.33,0,.19,.72,.2,cone);mesh(leg,trim,0,-.69,.035,.19,.19,.32,ball)}
+if(a.style===1)mesh(tail,hair,0,-.23,-.12,.23,.74,.21,ball).rotation.x=.4
+if(a.style===3)mesh(tail,hair,0,-.28,-.02,.52,.85,.22,ball)
+if(a.outfit)mesh(g,a.outfit===1?a.pants:coat,0,-.075,0,.72,a.outfit===1?.33:.53,.51,cone)
+let mouth=mesh(head,0x9f4749,0,-.119,.195,.06,.012,.02,ball)
+root.scale.set(a.width,a.height,a.width)
+return {root,g,arms,legs,tail,mouth,key:JSON.stringify(a)}}
+let preview,previewKey
+export function draw(s,id,yaw,pitch,edit,dt){
+if(!renderer){let canvas=document.querySelector('#view');renderer=canvas.getContext('webgl2',{antialias:true})?new T.WebGLRenderer({canvas,antialias:true}):software(canvas);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))}
+if(cam.aspect!==innerWidth/innerHeight||renderer.domElement.clientWidth!==innerWidth||!cam.userData.size||cam.userData.size!==innerWidth){renderer.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();cam.userData.size=innerWidth}
+let p=s.players[id]||{x:0,y:0,z:0};town(p,s)
+sky.set(s.rules.night?0x19203f:0xa6d7ff);scene.fog.color.copy(sky);sun.intensity=s.rules.night?.22:2.35
+for(let k in people)if(!s.players[k]||people[k].key!==JSON.stringify(s.players[k].look)){people[k].label?.remove();scene.remove(people[k].root);delete people[k]}
+for(let q of Object.values(s.players)){let a=people[q.id]??=avatar(q.look),{root,g,legs,arms,tail,mouth}=a
+a.pid=q.id;root.visible=!q.dead&&!edit;root.position.set(q.x,q.y,q.z);root.rotation.y=Math.PI-q.yaw
+let walk=q.move?Math.sin(s.time*13)*.66:0,hit=q.anim?Math.sin(q.anim/.33*Math.PI):0
+g.rotation.x=q.stun?s.time*10:q.pose==='寝る'?1.57:0
+g.position.y=q.pose==='座る'?.28:q.pose==='寝る'?.24:.84+Math.abs(walk)*.07
+legs[0].rotation.x=q.pose==='座る'?-1.4:walk;legs[1].rotation.x=q.pose==='座る'?-1.4:-walk-(q.act==='蹴る'?hit*1.65:0)
+arms[0].rotation.x=q.guard?-2.3:-walk;arms[1].rotation.x=q.guard?-2.3:q.pose==='手を振る'?-2.7:walk-hit*1.8
+tail.rotation.x=.2+Math.abs(walk)*.6;mouth.scale.y=q.mic?.03+.025*Math.sin(s.time*25):.012}
+if(edit){if(previewKey!==JSON.stringify(edit)){if(preview)scene.remove(preview.root);preview=avatar(edit);previewKey=preview.key}
+preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.28*Math.sin(performance.now()/850);cam.position.set(0,1,2.12);cam.lookAt(0,1,0);cam.setViewOffset(innerWidth,innerHeight,-innerWidth*.23,0,innerWidth,innerHeight)}
+else{if(preview)preview.root.visible=false;cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=5.1
+for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k);if(b&&b.h>p.y+1.4+pitch*k){l=k-.2;break}}
+let offset=Math.min(.78,l*.2);cam.position.set(p.x-x*l-z*offset,p.y+1.4+pitch*l,p.z-z*l+x*offset);cam.lookAt(p.x+x*2-z*offset,p.y+1.1-pitch*2,p.z+z*2+x*offset);if(l<1&&people[id])people[id].root.visible=false}
+for(let e of s.fx){if(e.t<last||dist(e,p)>170)continue;let rubble=e.type==='崩壊';for(let i=0;i<(rubble?34:12);i++){let n=rubble?1+Math.random()*3:.12,v=mesh(scene,rubble?0x798392:e.type==='取得'?0x22ffff:0xffbe47,e.x,e.y+1,e.z,n,n,n);parts.push({v,t:1,x:Math.random()*19-9,y:Math.random()*17,z:Math.random()*19-9})}}
+last=s.time+.00001;parts=parts.filter(a=>{a.t-=dt;a.v.position.x+=a.x*dt;a.v.position.z+=a.z*dt;a.v.position.y+=(a.y-=28*dt)*dt;a.v.rotation.x+=dt*5;if(a.t<0||a.v.position.y<0){scene.remove(a.v);return false}return true})
+renderer.render(scene,cam);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:fixed;pointer-events:none;transform:translate(-50%,-100%);font-size:14px;background:#10223dcc;padding:3px 8px;border-radius:4px';document.body.append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z<0)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';node.textContent=q.look.name+'  '+q.hp+' HP'}}
+function software(canvas){
+const ctx=canvas.getContext('2d'),v=new T.Vector3()
+return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render(){
+const w=canvas.width,h=canvas.height;cam.updateMatrixWorld();scene.updateMatrixWorld()
+const focal=h*.5/Math.tan(cam.fov*Math.PI/360),cx=w*(cam.view?.enabled?.27:.5)
+let queue=[]
+function project(x,y,z){v.set(x,y,z).applyMatrix4(cam.matrixWorldInverse);let k=focal/-v.z;return [cx+v.x*k,h*.5-v.y*k,k,-v.z]}
+let horizon=clampH(h/2+focal*cam.matrixWorldInverse.elements[6]/cam.matrixWorldInverse.elements[5]);function clampH(x){return Math.max(0,Math.min(h,x))};let bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,sky.getStyle());bg.addColorStop(.42,'#fcdac1');bg.addColorStop(.43,'#b7c5d5');bg.addColorStop(1,'#55647b');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);ctx.fillStyle='#53657b';ctx.fillRect(0,horizon,w,h)
+function poly(a,col){if(a.some(p=>p[3]<.08))return;ctx.fillStyle=col;ctx.beginPath();for(let p of a)ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.fill()}
+let X=Math.round(cam.position.x/48)*48,Z=Math.round(cam.position.z/48)*48
+for(let x=X-240;x<=X+240;x+=48)for(let z=Z-240;z<=Z+240;z+=48){let pts=[[6,6],[42,6],[42,42],[6,42]].map(([a,b])=>project(x+a,0,z+b));poly(pts,'#d9e3ef')
+for(let i=0;i<48;i+=8)for(let r of [0,1])poly([[i,0],[i+4,0],[i+4,.15],[i,.15]].map(([a,b])=>project(x+(r?a:b),0,z+(r?b:a))),'#ffdf98')}
+for(let n=0;n<buildings.count;n++){let a=buildings.instanceMatrix.array,i=n*16,x=a[i+12],z=a[i+14],y=a[i+5],b=a[i]/2,p=project(x,0,z);if(p[3]<0||p[3]>290||p[0]+b*p[2]*2<0||p[0]-b*p[2]*2>w)continue
+queue.push([p[3],()=>{let corners=[[-b,-b],[b,-b],[b,b],[-b,b]]
+for(let j=0;j<4;j++){let [dx,dz]=corners[j],[ex,ez]=corners[(j+1)%4];if((cam.position.x-x)*(dx+ex)+(cam.position.z-z)*(dz+ez)<=2*b*b)continue
+function face(u,t){return project(x+dx+(ex-dx)*u,t,z+dz+(ez-dz)*u)}
+poly([face(0,0),face(1,0),face(1,y),face(0,y)],j%2?'#75859b':'#acbcd0')
+for(let r=0;r<y;r+=4)for(let k=0;k<5;k++){let l=k*.2+.03;poly([face(l,r+.5),face(l+.14,r+.5),face(l+.14,r+2.6),face(l,r+2.6)],(r+k+n)%5?'#3e5272':'#ffe1a6')}}
+if(cam.position.y>y)poly(corners.map(([a,b])=>project(x+a,y,z+b)),'#edf4ff') }])}
+for(let c of cubes)if(c.visible){let [x,y,k,d]=project(...c.position.toArray());if(d>0)queue.push([d,()=>{ctx.save();ctx.translate(x,y);ctx.rotate(.35);ctx.fillStyle='#18e4eadb';ctx.strokeStyle='white';ctx.lineWidth=2;ctx.fillRect(-k/2,-k/2,k,k);ctx.strokeRect(-k/2,-k/2,k,k);ctx.restore()}])}
+for(let a of [...Object.values(people),preview].filter(Boolean))if(a.root.visible)a.root.traverse(m=>{if(!m.isMesh)return;let e=m.matrixWorld.elements,[x,y,k,d]=project(e[12],e[13],e[14]);if(d<.1)return;let sw=k*Math.hypot(e[0],e[1],e[2]),sh=k*Math.hypot(e[4],e[5],e[6]);queue.push([d,()=>{ctx.save();ctx.translate(x,y);ctx.rotate(-Math.atan2(e[1],e[0]));ctx.fillStyle=m.material.color.getStyle();ctx.beginPath();ctx.ellipse(0,0,sw*.53,sh*.53,0,0,Math.PI*2);ctx.fill();ctx.restore()}])})
+queue.sort((a,b)=>b[0]-a[0]);for(let [,fn] of queue)fn()
+}}}
