@@ -50,7 +50,7 @@ if(!p)return
 if(d.leave){explicit=true;sock.close();return}
 if(d.look){let model=p.look.model;p.look=appearance(d.look);if(model)p.look.model=model}
 if(d.removeModel&&p.look.model){r.models.delete(p.look.model);delete p.look.model}
-if(d.u){r.inputs[id]=input(d.u);r.inputs[id].last=Date.now()}
+if(d.u){r.inputs[id]=input(d.u);r.inputs[id].last=Date.now();p.mic=r.inputs[id].mic;p.near=r.inputs[id].near}
 if(typeof d.attack==='string'){if(r.inputs[id]){p.yaw=r.inputs[id].yaw;p.pitch=r.inputs[id].pitch}attack(r.s,p,d.attack)}
 if(d.admin&&r.host===id)admin(r,d.admin)
 if(typeof d.chat==='string'&&d.chat.trim()&&Date.now()-(p.lastChat||0)>500){p.lastChat=Date.now();let m={id:crypto.randomUUID(),from:p.look.name,text:d.chat.trim().slice(0,140)};r.s.chat.push(m);if(r.s.chat.length>30)r.s.chat.shift()}
@@ -100,7 +100,7 @@ reply(200,{events:session.take()})
 }catch{reply(400,{error:'invalid JSON'})}})
 }
 setInterval(()=>{for(let s of httpSessions.values())if(Date.now()-s.t>20000)s.sock.close();for(let [code,r] of roomMap){for(let [id,d] of r.dormant)if(d.until<Date.now()){r.dormant.delete(id);if(d.player?.look.model)r.models.delete(d.player.look.model);for(let [k,v] of r.tokens)if(v===id)r.tokens.delete(k)}if(!r.clients.size&&r.empty&&Date.now()-r.empty>90000)roomMap.delete(code)}},5000)
-let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size)continue;for(let [id,u] of Object.entries(r.inputs))if(Date.now()-u.last>2000)r.inputs[id]={yaw:u.yaw,pitch:u.pitch,near:u.near,last:Date.now()};tick(r.s,r.inputs,1/30);if(seq%2===0){let packet=JSON.stringify({state:r.s});for(let c of r.clients.values())if(c.readyState===1&&c.bufferedAmount<262144)c.send(packet)}}seq++},1000/30)
+let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size)continue;for(let [id,u] of Object.entries(r.inputs))if(Date.now()-u.last>2000)r.inputs[id]={yaw:u.yaw,pitch:u.pitch,near:u.near,mic:u.mic,last:Date.now()};tick(r.s,r.inputs,1/30);if(seq%2===0){let packet=JSON.stringify({state:r.s});for(let c of r.clients.values())if(c.readyState===1&&c.bufferedAmount<262144)c.send(packet)}}seq++},1000/30)
 setInterval(()=>{for(let c of ws.clients){if(c.alive===false)c.terminate();else{c.alive=false;c.ping()}}},30000)
 ws.on('connection',c=>{c.alive=true;c.on('pong',()=>c.alive=true)})
 server.listen(+process.env.PORT||8090,'0.0.0.0',()=>console.log('ready '+server.address().port))
