@@ -39,8 +39,8 @@ function choose(s,p,m,skill){
  if(!m.loot&&!q&&!m.lastSeen&&(!m.goal||s.time>m.goalUntil||Math.hypot(p.x-m.goal.x,p.z-m.goal.z)<3)){let a=p.yaw+rand(-1.9,1.9),d=rand(12,36);m.goal={x:p.x+Math.sin(a)*d,z:p.z-Math.cos(a)*d};m.goalUntil=s.time+rand(2,5);m.pause=s.time+rand(0,.40)}
  m.error=rand(-.21,.21)*(1.3-skill);m.strafe=Math.random()<.5?1:-1;m.next=s.time+rand(.45,.8)+(1-skill)*.38;
 }
-const closePowers=['超強打','衝撃波','重力波','斥力','氷結','地裂波','圧縮弾'],rangePowers=['星弾','扇状弾幕','螺旋弾幕','直線光線','追尾弾','円環弾幕','合成弾','念動力','時空斬撃','稲妻','引力','分裂弾','地裂波','旋風','圧縮弾','雷柱','隕石','星雨']
-const rangeLimits={超強打:3.8,衝撃波:32,重力波:35,氷結:25,念動力:24,引力:44,旋風:55,地裂波:48,時空斬撃:45,星雨:50,隕石:85};
+const closePowers=['超強打','衝撃波','重力波','斥力','氷結','地裂波','圧縮弾'],rangePowers=['星弾','扇状弾幕','螺旋弾幕','直線光線','追尾弾','円環弾幕','合成弾','念動力','時空斬撃','稲妻','引力','分裂弾','地裂波','旋風','圧縮弾','雷柱','隕石','星雨','氷嵐','天衝砲','流星群','震天波','雷嵐','真空断層','星冠弾']
+const rangeLimits={超強打:3.8,衝撃波:32,重力波:35,氷結:25,念動力:24,引力:44,旋風:55,地裂波:48,時空斬撃:45,星雨:50,隕石:85,天衝砲:75,流星群:85,震天波:50,雷嵐:80,真空断層:65,星冠弾:60};
 export function stepBots(s,inputs,dt){
  for(const p of Object.values(s.players)){
   if(!p.bot)continue;const skill=p.bot.difficulty/100;let m=memory(s).get(p.id)
@@ -62,7 +62,7 @@ export function stepBots(s,inputs,dt){
   if(!p.air&&(route===null||seen&&q.y-p.y>1.2&&d<7)&&s.time>(m.jump||0)){u.jump=true;m.jump=s.time+rand(1.5,3.2)}
   if(p.air)u.recover=Math.random()<skill*.15
   u.guard=!!(!looting&&seen&&d<5&&q.anim>.1&&Math.abs(wrap(facing-p.yaw))<.85&&Math.sin(s.time*3+p.bot.difficulty)>.65-skill*.5)
-  if(m.cast){if(!p.cast){m.cast=null}else if(s.time>=m.cast.until){if(seen||['回復','障壁','飛行','浮遊結界','修復','瞬間移動'].includes(m.cast.power)){p.yaw=u.yaw;p.pitch=u.pitch;attack(s,p,m.cast.power)}else cancelCast(p);m.cast=null;m.fire=s.time+rand(1,1.6);m.abilityAt=s.time+rand(3.5,6.0)*(1.2-skill*.4)}continue}
+  if(m.cast){if(!p.cast){m.cast=null}else if(s.time>=m.cast.until){if(seen||['回復','障壁','飛行','浮遊結界','修復','瞬間移動'].includes(m.cast.power)){p.yaw=u.yaw;p.pitch=u.pitch;attack(s,p,m.cast.power)}else cancelCast(p);m.cast=null;m.fire=s.time+rand(1,1.6);m.abilityAt=s.time+rand(4.5,7.0)*(1.2-skill*.4)}continue}
   if(s.time<m.fire||p.cool>0||u.guard)continue
   let a=null;
   if(p.hp<38&&p.bag['回復']&&s.time>m.abilityAt)a='回復';

@@ -21,7 +21,7 @@ export function createSFX(){
  function update(s,p,yaw,dt){
   if(!enabled||!ctx||ctx.state!=='running'||!p)return;
   if(s.time<lastTime){seen.clear();steps.clear()}lastTime=s.time;
-  let count=0;for(let e of s.fx||[]){let id=e.id??e.t+'|'+e.type+'|'+e.x;if(seen.has(id))continue;seen.set(id,e.t);if(e.t<s.time-.9||count>=5)continue;let kind=['拳銃','連射銃','散弾銃'].includes(e.type)?'銃':['赤の爆発','紫の爆発','衝撃波','重力波','合成弾','圧縮爆発','雷柱着弾','隕石着弾','地裂衝突'].includes(e.type)?'爆発':e.type;play(s,p,yaw,e,kind,e.energy?clamp(Math.sqrt(e.energy/14000),.3,1.55):1);count++}
+  let count=0;for(let e of s.fx||[]){let id=e.id??e.t+'|'+e.type+'|'+e.x;if(seen.has(id))continue;seen.set(id,e.t);if(e.t<s.time-.9||count>=5)continue;let kind=['拳銃','連射銃','散弾銃'].includes(e.type)?'銃':['赤の爆発','紫の爆発','衝撃波','重力波','合成弾','圧縮爆発','雷柱着弾','隕石着弾','地裂衝突','天衝着弾','流星着弾','震天衝突','震天波展開','雷嵐着弾','断層着弾','星冠爆発'].includes(e.type)?'爆発':e.type;play(s,p,yaw,e,kind,e.energy?clamp(Math.sqrt(e.energy/14000),.3,1.55):1);count++}
   for(let [k,t] of seen)if(t<s.time-3)seen.delete(k);
   for(let q of Object.values(s.players||{})){if(q.dead||Math.hypot(q.x-p.x,q.z-p.z)>25)continue;let prior=steps.get(q.id)||{x:q.x,z:q.z,phase:0,air:q.air};let move=Math.hypot(q.x-prior.x,q.z-prior.z);if(!q.air&&!q.fly&&!q.freeze&&move<3){prior.phase+=move;if(prior.phase>1.7){prior.phase%=1.7;play(s,p,yaw,{x:q.x,y:q.y,z:q.z},'足音',Math.min(1.4,.65+(q.move||0)*.045))}}if(prior.air&&!q.air&&!q.fly)play(s,p,yaw,{x:q.x,y:q.y,z:q.z},'着地',.65);prior.x=q.x;prior.z=q.z;prior.air=q.air;steps.set(q.id,prior)}
   for(let id of steps.keys())if(!s.players[id])steps.delete(id)

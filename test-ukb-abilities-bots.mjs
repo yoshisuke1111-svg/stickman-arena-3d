@@ -5,7 +5,7 @@ import {abilities,POWER_CAPACITY} from './abilities.mjs'
 function state(){let s=initial();s.openWorld=true;s.craterStep=2;return s}
 function add(s,id,x,z){let p=player(id,{name:id,height:1});spawn(p,x,z,s);s.players[id]=p;return p}
 function step(s,n){for(let i=0;i<n;i++)tick(s,{},1/30)}
-assert.equal(POWER_CAPACITY,31);assert.equal(powers.length,31)
+assert.equal(POWER_CAPACITY,38);assert.equal(powers.length,38)
 for(const name of ['分裂弾','地裂波','旋風','圧縮弾','雷柱','隕石']){
  let s=state(),p=add(s,'caster',0,0);p.yaw=0;p.pitch=name==='雷柱'||name==='隕石'?-.02:0;p.bag[name]=1;
  assert(!attack(s,p,'unknown'));assert(startCast(s,p,name));step(s,24);assert(attack(s,p,name)!==false);assert.equal(p.bag[name],undefined);

@@ -3,6 +3,9 @@ import {abilities} from './abilities.mjs';
 // Bounded visual-only batches. The server sends positions/types of real impacts;
 // smoke, glow and rings are generated locally and never enter the physics/network.
 const profiles={
+ '弾幕着弾':[2.6,.65,7,.5], '天衝砲':[10,.9,0,1.1], '天衝着弾':[9,1.1,31,1.1],
+ '流星予兆':[30,1.7,0,.35], '流星着弾':[16,1.65,44,1.3], '震天波展開':[82,1.6,12,.8], '震天衝突':[7,.95,18,.65],
+ '雷嵐予兆':[24,1.3,0,.4], '雷嵐着弾':[13,1.2,27,1.2], '断層着弾':[8,1,24,.8], '星冠爆発':[10,1.05,22,1.1],
  '衝撃波':[30,1.4,14,.7], '重力波':[35,1.5,10,.7], '超強打':[5,.75,6,.6],
  '赤の爆発':[16,1.1,28,1], '紫の爆発':[20,1.4,40,1.2], '圧縮爆発':[14,1.15,31,1],
  '隕石着弾':[22,1.85,55,1.6], '雷柱着弾':[15,1.2,33,1.1], '地裂衝突':[7,.9,18,.6],
@@ -12,7 +15,7 @@ const profiles={
  '引力':[7,.85,0,.7], '斥力':[4,.6,0,.7], '取得':[1,.5,0,.1], '突進':[2,.45,4,.15],
  '命中':[1.4,.32,1.4,.1], '着弾':[.9,.25,1.6,.1]
 };
-const extraColors={'赤の爆発':'#ff513e','紫の爆発':'#c47bff','圧縮爆発':'#71ffd1','隕石着弾':'#ffb254','隕石予兆':'#ffb254','雷柱着弾':'#fff6b5','地裂衝突':'#e9aa6f','旋風中心':'#dbf6ff','分裂':'#7dfbf0','建物崩落':'#b2a194','崩壊':'#a69e93','木の倒壊':'#987c5f','ガラス破砕':'#b9e6f9','命中':'#ffcc85','着弾':'#ffe2b0','突進':'#e6edff','取得':'#55fdf6'};
+const extraColors={'弾幕着弾':'#ffe6a2','天衝着弾':'#fff2ba','流星予兆':'#ffb25c','流星着弾':'#ffac51','震天波展開':'#fff0bc','震天衝突':'#e6cd9f','雷嵐予兆':'#cfdbff','雷嵐着弾':'#d9e7ff','断層着弾':'#d5bbff','星冠爆発':'#ffc05e','赤の爆発':'#ff513e','紫の爆発':'#c47bff','圧縮爆発':'#71ffd1','隕石着弾':'#ffb254','隕石予兆':'#ffb254','雷柱着弾':'#fff6b5','地裂衝突':'#e9aa6f','旋風中心':'#dbf6ff','分裂':'#7dfbf0','建物崩落':'#b2a194','崩壊':'#a69e93','木の倒壊':'#987c5f','ガラス破砕':'#b9e6f9','命中':'#ffcc85','着弾':'#ffe2b0','突進':'#e6edff','取得':'#55fdf6'};
 const h=(x,y)=>{let n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)}
 export class CombatVFX{
  constructor(scene,mobile){
@@ -27,10 +30,10 @@ export class CombatVFX{
   if(s.time+1<this.last){this.seen.clear();this.events=[]}this.last=s.time;
   for(let e of s.fx||[]){let id=e.id??[e.t,e.type,e.x,e.z].join(':');if(this.seen.has(id)||s.time-e.t>1.1)continue;this.seen.set(id,e.t);let d=Math.hypot(e.x-p.x,e.z-p.z);if(d>850)continue;
    let prof=profiles[e.type]??(abilities[e.type]?[3,.55,0,.4]:null);if(!prof)continue;
-   let [range,duration,height,glow]=prof;if(e.range&&['隕石着弾','圧縮爆発','雷柱着弾','地裂衝突','隕石予兆','旋風中心'].includes(e.type))range=Math.max(range,e.range);
+   let [range,duration,height,glow]=prof;if(e.range&&['隕石着弾','圧縮爆発','雷柱着弾','地裂衝突','隕石予兆','旋風中心','天衝着弾','流星予兆','流星着弾','震天波展開','雷嵐予兆','雷嵐着弾','星冠爆発','弾幕着弾'].includes(e.type))range=e.type==='震天波展開'?e.range:Math.max(range,e.range);
    // Coalesce repetitive small strikes instead of allocating hundreds of meshes.
    if(height>0&&this.events.some(v=>v.type===e.type&&v.age<.22&&Math.hypot(e.x-v.x,e.z-v.z)<6))continue;
-   let color=new T.Color(extraColors[e.type]||abilities[e.type]?.color||'#e4e8ee');this.events.push({x:e.x,y:e.y,z:e.z,type:e.type,age:Math.max(0,s.time-e.t),range,duration,height,glow,color,id:typeof id==='number'?id:12,life:height>0?Math.min(4.4,1.45+height*.055):duration});
+   let color=new T.Color(e.color||extraColors[e.type]||abilities[e.type]?.fxColor||abilities[e.type]?.color||'#e4e8ee');this.events.push({x:e.x,y:e.y,z:e.z,type:e.type,age:Math.max(0,s.time-e.t),range,duration,height,glow,color,id:typeof id==='number'?id:12,life:height>0?Math.min(4.4,1.45+height*.055):duration});
    if(this.events.length>36){let ix=this.events.findIndex(v=>v.height<5);this.events.splice(ix<0?0:ix,1)}
   }
   for(let [id,t] of this.seen)if(t<s.time-2)this.seen.delete(id);
@@ -38,7 +41,7 @@ export class CombatVFX{
   let n=0;this.rings.count=this.spikes.count=0;const set=(x,y,z,sz,alpha,c,g)=>{if(n>=this.max||alpha<=0)return;this.attrs.position.setXYZ(n,x,y,z);this.attrs.tint.setXYZ(n,c.r,c.g,c.b);this.attrs.diameter.setX(n,sz);this.attrs.opacity.setX(n,alpha);this.attrs.glow.setX(n,g);n++};
   const dust=this.color;
   for(let e of this.events){let f=e.age/e.life,flash=e.age/e.duration,d=Math.hypot(e.x-p.x,e.z-p.z),near=d<150;
-   if(flash<1&&this.rings.count<28&&e.range>1){let r=(.18+.82*Math.min(1,flash*1.6))*e.range;this.dummy.position.set(e.x,e.y+.30+Math.min(1.5,e.height*.03),e.z);this.dummy.rotation.set(-Math.PI/2,0,0);this.dummy.scale.set(r,r,Math.max(.3,r*.55));this.dummy.updateMatrix();let k=this.rings.count++;this.rings.setMatrixAt(k,this.dummy.matrix);this.rings.setColorAt(k,e.color.clone().multiplyScalar(Math.max(.22,1-flash*.68)))}
+   if(flash<1&&this.rings.count<28&&e.range>1){let r=e.type==='震天波展開'?Math.max(.5,Math.min(1,e.age/1.44)*e.range):(.18+.82*Math.min(1,flash*1.6))*e.range;this.dummy.position.set(e.x,e.y+.30+Math.min(1.5,e.height*.03),e.z);this.dummy.rotation.set(-Math.PI/2,0,0);this.dummy.scale.set(r,r,Math.max(.3,r*.55));this.dummy.updateMatrix();let k=this.rings.count++;this.rings.setMatrixAt(k,this.dummy.matrix);this.rings.setColorAt(k,e.color.clone().multiplyScalar(Math.max(.22,1-flash*.68)))}
    if(e.glow>.5&&flash<.65){set(e.x,e.y+1.9+e.height*.14,e.z,Math.max(3,e.range*.8)*(1+flash*.9),.86*(1-flash/.65),e.color,1)
     if(e.height>15&&flash<.4&&this.spikes.count<10){let h=e.height*(.6+flash*.5);this.dummy.position.set(e.x,e.y+h/2,e.z);this.dummy.rotation.set(0,0,0);this.dummy.scale.set(e.range*.19,h,e.range*.19);this.dummy.updateMatrix();let k=this.spikes.count++;this.spikes.setMatrixAt(k,this.dummy.matrix);this.spikes.setColorAt(k,e.color.clone().multiplyScalar(Math.max(.15,1-flash/.75)))}
    }

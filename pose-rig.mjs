@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {abilities} from './abilities.mjs';
+import {techniqueHand} from './technique-motion.mjs';
 const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 // Rotate a joint by matching its actual world-space child direction. This is
@@ -88,8 +89,8 @@ const guns=new Set(['拳銃','連射銃','散弾銃']);
 export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
   const b=m.bones;if(!fp&&b.spine){let lean=q.stun?-.20:q.air?-.10:Math.min(.16,(q.move||0)*.012);b.spine.bone.quaternion.copy(b.spine.rest).multiply(new T.Quaternion().setFromEuler(new T.Euler(lean,0,-(q.motionLean||0))))}for(const [name,o] of Object.entries(b))if(/Hand$|(?:Thumb|Index|Middle|Ring|Little)(?:Proximal|Intermediate|Distal|Metacarpal)$/.test(name))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,true);const rootQ=body.getWorldQuaternion(new T.Quaternion());
   const dir=(x,y,z)=>V(x,y,z).applyQuaternion(rootQ);
-  const active=(q.anim||0)>.015,casting=!!q.castPower,shoot=!casting&&guns.has(q.weapon)&&q.weaponUntil>0;
-  const punch=active&&(q.act==='殴る'||q.act==='超強打'||q.act==='投げ'),ability=active&&powers.has(q.act);
+  const active=(q.anim||0)>.015,casting=!!q.castPower;
+  const punch=active&&(q.act==='殴る'||q.act==='超強打'||q.act==='投げ'),ability=active&&powers.has(q.act),shoot=!casting&&!ability&&guns.has(q.weapon)&&q.weaponUntil>0;
   for(const [side,fallbackSign] of [['left',-1],['right',1]]){
     const arm=b[side+'UpperArm']?.bone,fore=b[side+'LowerArm']?.bone,hand=b[side+'Hand']?.bone;
     if(arm&&fore&&hand){
@@ -101,8 +102,9 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       if(q.air&&!q.fly&&!active&&!q.dash){x=sign*.23;y=fp?-.08:-.42;z=(fp?.73:.48)+(q.vy>0?.12:0)}
       if(q.guard||q.holding||q.heldRubble){x=-sign*.08;y=fp?.07:-.22;z=.69}
       if(punch){const attacking=(q.combo||1)%2?side==='right':side==='left';if(attacking||q.act==='超強打'||q.act==='投げ'){x=-sign*(.02+.10*hit);y=-.18+.20*hit;z=.45+.53*hit}else{x=sign*.19;y=fp?-.05:-.31;z=fp?.70:.57}}
-      if(ability){const both=['合成弾','衝撃波','円環弾幕','障壁','重力波','時空斬撃','圧縮弾','地裂波','旋風','隕石'].includes(q.act);if(both||side==='right'){x=sign*(.13-.13*hit);y=-.14+.36*hit;z=.65+.29*hit}else if(fp){x=sign*.17;y=-.08;z=.62}}
-      if(casting){const t=q.castProgress||0;x=sign*(.22+.05*t);y=(fp?-.09:-.24)+.24*t;z=(fp?.70:.48)+.16*t}
+      let actionOpen=null;
+      if(ability||casting){let name=casting?q.castPower:q.act,t=casting?q.castProgress||0:q.actionPhase??(1-q.anim/(q.animDuration||.78)),pose=techniqueHand(name,side,sign,fp,casting,t);
+       if(pose){[x,y,z,actionOpen]=pose}}
       if(shoot){x=side==='right'?-.25:.38;y=-.14+(side==='right'?.13*hit:0);z=side==='right'?.90-.16*hit:.66}
       if(q.pose==='手を振る'&&side==='right'){x=.56;y=.53;z=.36+Math.sin((q.anim||0)*12)*.14}
       if(q.stun){const t=Math.min(1,q.stun*1.8);x=sign*(.34+.16*t);y=-.60+.25*t;z=.14+Math.min(.6,Math.hypot(q.vx||0,q.vz||0)*.012);if(q.air)y+=.18}
@@ -112,7 +114,7 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       if(q.poseDt){m.armGoals??={};let prev=m.armGoals[side],goal=V(x,y,z);if(!prev)m.armGoals[side]=prev=goal.clone();else prev.lerp(goal,1-Math.exp(-q.poseDt*(active?29:17)));x=prev.x;y=prev.y;z=prev.z}
       const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.56,-.84,-.14),len);
       bendLimb(arm,fore,hand,goal,pole);
-      if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,(ability||casting)?.90:shoot?.24:punch?.02:q.guard?.07:q.heldRubble?.65:.10,fp?aimPitch:0,fp);
+      if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,actionOpen??(shoot?.24:punch?.02:q.guard?.07:q.heldRubble?.65:.10),fp?aimPitch:0,fp);
     }
     // Knee IK uses forward-facing knee and a planted/swinging foot target.
     const thigh=b[side+'UpperLeg']?.bone,shin=b[side+'LowerLeg']?.bone,foot=b[side+'Foot']?.bone;
