@@ -29,8 +29,8 @@ function choose(s,p,m,skill){
  const held=countBag(p),d=q?dist(p,q):Infinity;
  // Commit to a nearby cube even when another combatant is visible. No free
  // powers: pickup and consumption are still entirely in the authoritative tick.
- if(m.loot&&(s.taken[m.loot.id]||s.time>m.lootUntil||held>=12||d<3))m.loot=null;
- if(!m.loot&&held<8&&(!q||d>6)&&(held===0||Math.random()<.55)){
+ if(m.loot&&(s.taken[m.loot.id]||s.time>m.lootUntil||held>=12||d<(p.bot.mode==='enemy'?16:4.5)))m.loot=null;
+ if(!m.loot&&held<8&&(!q||d>(p.bot.mode==='enemy'?18:6))&&(held===0||Math.random()<.55)){
   let options=[],i0=Math.round(p.x/48),j0=Math.round(p.z/48);
   for(let i=i0-1;i<=i0+1;i++)for(let j=j0-1;j<=j0+1;j++){let c=cube(i,j),d=dist(p,c);if(s.taken[c.id]||d>57)continue;let clear=visible(s,p,{...c,y:terrain(c.x,c.z,s)},d);
    if(clear||d<19)options.push({c,d:d+(clear?0:20)})}
@@ -51,7 +51,7 @@ export function stepBots(s,inputs,dt){
   let q=s.players[m.target];if(s.time>m.sightAt){m.visible=!!(q&&!q.dead&&dist(p,q)<31+skill*40&&visible(s,p,q,dist(p,q)));m.sightAt=s.time+.16}
   let seen=!!(q&&!q.dead&&m.visible&&dist(p,q)<31+skill*40)
   if(seen){m.lastSeen={x:q.x,z:q.z,y:q.y};m.seen=s.time}
-  if(m.loot&&s.taken[m.loot.id])m.loot=null;const looting=!!m.loot&&!m.cast;const goal=looting?m.loot:seen?m.lastSeen:m.lastSeen||m.goal
+  if(m.loot&&(s.taken[m.loot.id]||seen&&dist(p,q)<(p.bot.mode==='enemy'?16:4.5)))m.loot=null;const looting=!!m.loot&&!m.cast;const goal=looting?m.loot:seen?m.lastSeen:m.lastSeen||m.goal
   if(!goal)continue;const d=Math.hypot(p.x-goal.x,p.z-goal.z),facing=angle(goal.x-p.x,goal.z-p.z)
   let desired=facing+(seen&&!looting?m.error:0);u.yaw=p.yaw+clamp(wrap(desired-p.yaw),-dt*(1.4+skill*2.5),dt*(1.4+skill*2.5));u.pitch=seen&&!looting?clamp(-Math.atan2(q.y-p.y-.2,Math.max(.5,d)), -1.1,1.1):0
   let moveDir=facing,speed=looting?.70:seen?(d>3?.56:d<1.2?-.28:.37):.44
