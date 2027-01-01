@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import * as T from 'three';
+import {GROUND_SEGMENTS,terrainTileIndex,damageTileIndex,tileAreaStamp,uploadUsedInstances,visualLead,AdaptiveResolution,InputCadence} from './visual-performance.mjs';
+assert.equal(2*GROUND_SEGMENTS**2,87362);
+const area=(m)=>tileAreaStamp(m,-1,-1,1,1);
+const a=terrainTileIndex({'0,0':2},{},2), b=terrainTileIndex({'0,0':2,'500,500':7},{},2);
+assert.equal(area(a),area(b));assert.notEqual(area(a),area(terrainTileIndex({'0,0':3},{},2)));
+assert.equal(terrainTileIndex({'24,24':1},{},2).size,4);
+assert.notEqual(area(a),area(terrainTileIndex({}, {}, 2)));
+const d=damageTileIndex({'1,1:wall,0,4':1,'0,0:tree0':true},{'1,1:wall,0,4':[[0,1]]},{'1,1':5});
+assert(d.tiles.has('1,1')&&d.floors.get('1,1').has(4));
+assert.equal(area(d.tiles),area(damageTileIndex({'1,1:wall,0,4':1,'0,0:tree0':true,'99,99':true},{'1,1:wall,0,4':[[0,1]]},{'1,1':5}).tiles));
+const m=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),100);m.count=3;m.setColorAt(0,new T.Color());uploadUsedInstances(m);assert.deepEqual(m.instanceMatrix.updateRanges,[{start:0,count:48}]);assert.deepEqual(m.instanceColor.updateRanges,[{start:0,count:9}]);const version=m.instanceMatrix.version;m.count=0;uploadUsedInstances(m);assert.equal(m.instanceMatrix.version,version);
+const quality=new AdaptiveResolution(true);for(let i=0;i<360;i++)quality.update(1/25);assert(quality.scale<=.66&&quality.scale>=.56);for(let i=0;i<3500;i++)quality.update(1/60);assert(quality.scale>1.05&&quality.scale<=1.18);
+const input=new InputCadence();assert(input.packet({x:0},0));assert.equal(input.packet({x:0},33),null);assert(input.packet({x:1},34));assert(input.packet({x:1},35,true));assert.equal(input.packet({x:1},500),null);assert(input.packet({x:1},535));input.reset();assert(input.packet({x:1},536));assert.equal(visualLead(9),.067);assert.equal(visualLead(-1),0);
+console.log('PASS visual performance indexes, GPU partial uploads, adaptive resolution, input heartbeat and interpolation');

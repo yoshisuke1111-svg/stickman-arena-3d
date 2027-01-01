@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {uploadUsedInstances} from './visual-performance.mjs';
 import {abilities} from './abilities.mjs';
 // Bounded visual-only batches. The server sends positions/types of real impacts;
 // smoke, glow and rings are generated locally and never enter the physics/network.
@@ -54,7 +55,7 @@ export class CombatVFX{
    }
    if(near&&flash<.55&&e.glow>.1)for(let i=0;i<3;i++){let a=h(i+30,e.id)*Math.PI*2,r=e.range*flash*.6;set(e.x+Math.cos(a)*r,e.y+1+Math.sin(flash*Math.PI)*e.range*.28,e.z+Math.sin(a)*r,.35+e.range*.04,.65*(1-flash),e.color,1)}
   }
-  for(let a of Object.values(this.attrs))a.needsUpdate=true;this.points.geometry.setDrawRange(0,n);this.points.material.uniforms.pixelScale.value=pixelHeight*.8;
-  for(let m of [this.rings,this.spikes]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
+  if(n)for(let a of Object.values(this.attrs)){a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true}this.points.geometry.setDrawRange(0,n);this.points.material.uniforms.pixelScale.value=pixelHeight*.8;
+  for(let m of [this.rings,this.spikes])uploadUsedInstances(m)
  }
 }

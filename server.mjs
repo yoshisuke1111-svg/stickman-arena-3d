@@ -139,14 +139,14 @@ let seq=0;setInterval(()=>{for(let r of roomMap.values()){if(!r.clients.size){r.
 const {broken,cuts,collapsed,craters,mounds,damage,debris,volleys,collapseQueue,storms,...dynamic}=r.s;let revision=r.s.revision||0,staticState={broken,cuts,collapsed,craters,mounds,staticRevision:revision};let num=v=>Math.round((v||0)*100)/100;
 const fragmentTick=seq%4===0;let bits=null,signatures=null;
 function getBits(){if(bits)return;bits=debris.filter(b=>!b.removed).map(b=>[b.id,num(b.x),num(b.y),num(b.z),num(b.size),num(b.rx),num(b.rz),+!!b.wood,num(b.sx||b.size),num(b.sy||b.size),num(b.sz||b.size),b.kind||0,b.structure||null,+!!b.sleep,b.outline||null,b.axis??null,+!!b.frozen]);signatures=new Map(bits.map(b=>[b[0],JSON.stringify(b)]))}
-let compactShots=dynamic.shots.map(({hit,life,nextFracture,nextDig,...a})=>a),base={...dynamic,shots:compactShots};
+let compactShots=dynamic.shots.map(({hit,life,nextFracture,nextDig,...a})=>a),base={...dynamic,shots:compactShots};let basePacket;
 for(let c of r.clients.values()){
  if(c.readyState!==1||c.bufferedAmount>=262144)continue;
  let full=c.worldRevision===undefined||c.worldRevision!==revision&&(!c.staticAt||now-c.staticAt>=180),sendFragment=full||fragmentTick||!c.fragmentState,state={...base,...(full?staticState:{})};
  if(sendFragment){getBits();if(!c.fragmentState||seq%300===0){state.fragments=bits}
  else{let changed=bits.filter(b=>c.fragmentState.get(b[0])!==signatures.get(b[0])),gone=[...c.fragmentState.keys()].filter(id=>!signatures.has(id));if(changed.length)state.fragmentDelta=changed;if(gone.length)state.fragmentRemoved=gone}
  c.fragmentState=signatures}
- c.send(JSON.stringify({state}));if(full){c.worldRevision=revision;c.staticAt=now}
+ c.send(!full&&!state.fragments&&!state.fragmentDelta&&!state.fragmentRemoved?(basePacket??=JSON.stringify({state:base})):JSON.stringify({state}));if(full){c.worldRevision=revision;c.staticAt=now}
 }
 
 }}}seq++},1000/30)

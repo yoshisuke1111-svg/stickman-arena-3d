@@ -1,3 +1,4 @@
+import {InputCadence} from './visual-performance.mjs'
 import {powerLayout} from './hud-layout.mjs'
 import {stagePoint,stickVector,cameraDelta} from './touch-controls.mjs'
 import {abilities,POWER_CAPACITY} from './abilities.mjs'
@@ -8,6 +9,7 @@ import {createVoice} from './voice.js'
 import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,weapons,terrain,zone} from './sim.mjs'
 import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const inputCadence=new InputCadence();
 let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.03,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=localStorage.getItem('winter.view')!=='third',cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
 const sfx=createSFX();let castUI=null;let shakeEnabled=localStorage.getItem("winter.cameraShake")!=="off";let lookSensitivity=Math.max(.5,Math.min(2,+localStorage.getItem("winter.sensitivity")||1)),motionStrength=Math.max(0,Math.min(1.5,+(localStorage.getItem("winter.motionStrength")??1)||0)),jumpUntil=0;
@@ -29,7 +31,7 @@ $('preset').onchange=()=>{look.preset=+$('preset').value;modelData=null;modelSha
 on('removeModel',()=>{modelData=null;modelName='';modelShared='';delete look.model;dropModel('local');if(online&&socket?.readyState===1)socket.send(JSON.stringify({removeModel:true}));$('modelInfo').textContent='既存のVRoidモデルに戻しました'});on('done',()=>{if(online&&socket?.readyState===1){socket.send(JSON.stringify({look}));if(modelData)shareModel()}else if(started)s.players[id].look={...look};panel.close()})}
 on('customizeHome',customize);
 on('start',()=>{try{if(screen.orientation?.lock)screen.orientation.lock('landscape').catch(()=>{})}catch{};if($('start').disabled)return;leaving=false;resumeAttempts=0;voiceKit.enable().catch(()=>{});sfx.enable();try{let r=JSON.parse(sessionStorage.getItem('winter.resume')||'null');resumeKey=r?.code===code?r.token:''}catch{resumeKey=''}$('start').disabled=true;$('start').textContent='接続中…';onlineConnect(!!resumeKey)})
-function begin(){started=true;resumeAttempts=0;if(panel.open)panel.close();$('home').hidden=true;$('hud').hidden=false;$('start').disabled=false;$('start').textContent='スタート';const p=s.players[id];if(p?.weapon)$('weaponSelect').value=p.weapon}
+function begin(){inputCadence.reset();started=true;resumeAttempts=0;if(panel.open)panel.close();$('home').hidden=true;$('hud').hidden=false;$('start').disabled=false;$('start').textContent='スタート';const p=s.players[id];if(p?.weapon)$('weaponSelect').value=p.weapon}
 on('invite',()=>{let url='https://teiyosan-ukb.onrender.com/';modal('友達を招待','<button id="copy">ゲームのリンクをコピー</button>');on('copy',async()=>{try{await navigator.clipboard.writeText(url);$('copy').textContent='コピー済み'}catch{$('err').textContent=url}})})
 $('weaponSelect').innerHTML=weapons.map(a=>'<option>'+a+'</option>').join('');
 $('weaponSelect').onchange=()=>{if(socket?.readyState===1)socket.send(JSON.stringify({equip:{weapon:$('weaponSelect').value}}))};
@@ -84,7 +86,7 @@ on('chat',()=>{modal('チャット','<div id="chatLog"></div><form id="chatForm"
 function hit(a){if(!started||panel.open||!a)return;if(socket?.readyState===1)socket.send(JSON.stringify({attack:a,u:input()}))}
 for(let [b,a] of Object.entries({punch:'殴る',kick:'蹴る'})){$(b).onpointerdown=e=>{e.preventDefault();held=a;hit(a);$(b).setPointerCapture(e.pointerId)};$(b).onlostpointercapture=()=>held=''}
 const releaseButtons=[];
-function sendInput(){if(started&&online&&socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u:input()}))}
+function sendInput(){if(started&&online&&socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(inputCadence.packet(input(),performance.now(),true))}
 for(let b of ['jump']){
  let owner=null;const el=$(b);
  el.onpointerdown=e=>{if(owner!==null)return;e.preventDefault();owner=e.pointerId;el.setPointerCapture(owner);el.classList.add('pressed');jump=true;jumpUntil=performance.now()+140;sendInput()};
@@ -128,7 +130,7 @@ let targetX=0,targetZ=0,zoom=10000,mapTexture='',mapOrigin='',targetAltitude=nul
 function map(){if(!$('map'))return;let me=s.players[id];if(!me)return;let ox=zoom===10000?0:me.x,oz=zoom===10000?0:me.z;let mkey=[ox,oz,zoom].join('/');if(mkey!==mapOrigin||!mapTexture){mapOrigin=mkey;let c=document.createElement('canvas');c.width=100;c.height=100;let ctx=c.getContext('2d');for(let x=0;x<100;x++)for(let z=0;z<100;z++){let wx=ox+(x/100-.5)*zoom,wz=oz+(z/100-.5)*zoom,h=terrain(wx,wz),k=zone(wx,wz);ctx.fillStyle=k==='city'?'#9ba5b1':k==='lake'?'#3c7d9c':h>600?'#dae2e9':k==='mountain'?'#718091':'#537a65';ctx.fillRect(x,z,1,1)}mapTexture=c.toDataURL()}$('map').style.backgroundImage='url('+mapTexture+')';$('map').style.backgroundSize='100% 100%'
 $('map').innerHTML=[...Object.values(s.players),{x:targetX,z:targetZ}].map(p=>'<b style="left:'+((p.x-ox)/zoom*100+50)+'%;top:'+((p.z-oz)/zoom*100+50)+'%">'+(p.look?'● '+esc(p.look.name):'✕')+'</b>').join('')
 $('map').onclick=e=>{let r=$('map').getBoundingClientRect();targetX=Math.round(ox+zoom*((e.clientX-r.x)/r.width-.5));targetZ=Math.round(oz+zoom*((e.clientY-r.y)/r.height-.5));map()}}
-setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u}));}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
+setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000){let packet=inputCadence.packet(u,performance.now());if(packet)socket.send(packet)}}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
 if(weapons.includes(held)||keys.KeyR)hit(held||$('weaponSelect').value);else if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
 if(++seq%10===0&&panel.open)map()},1000/30)
 let last=0,bag='',lastLoot='',hudAt=0,receivedAt=performance.now(),titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;titleWorld.openWorld=true;
@@ -157,7 +159,7 @@ if(d.voice){voiceKit.receive(d);return}
 if(d.promoted){host=false;return}
 if(!d.state?.players?.[id])return;receivedAt=performance.now();let n=d.state;if(n.openWorld){let {fragments,fragmentDelta,fragmentRemoved}=n;delete n.fragments;delete n.fragmentDelta;delete n.fragmentRemoved;let debris=s.debris;
 const unpack=([id,x,y,z,size,rx,rz,wood,sx,sy,sz,kind,structure,sleep,outline,axis,frozen])=>({id,x,y,z,size,rx,rz,wood:!!wood,sx,sy,sz,kind,structure:structure||null,sleep:!!sleep,outline: outline||null,axis,frozen:!!frozen});
-if(fragments)debris=fragments.map(unpack);else if(fragmentDelta||fragmentRemoved){let map=new Map(debris.map(d=>[d.id,d]));for(let k of fragmentRemoved||[])map.delete(k);for(let row of fragmentDelta||[])map.set(row[0],unpack(row));debris=[...map.values()]}
+if(fragments)debris=fragments.map(unpack);else if(fragmentDelta?.length||fragmentRemoved?.length){let map=new Map(debris.map(d=>[d.id,d]));for(let k of fragmentRemoved||[])map.delete(k);for(let row of fragmentDelta||[])map.set(row[0],unpack(row));debris=[...map.values()]}
 s={...s,...n,debris}}else s=n;let newest=s.chat?.at(-1);if(newest&&newest.id!==chatLast){chatLast=newest.id;showChat();if(started&&!$('chatLog'))msg(newest.from+'：'+newest.text)}
 if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(modelData&&!resuming)shareModel()}
 };

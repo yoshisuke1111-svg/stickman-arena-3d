@@ -12,7 +12,7 @@ function aimJoint(bone,child,target){
   const delta=new T.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
   const parent=bone.parent.getWorldQuaternion(new T.Quaternion());
   bone.quaternion.copy(parent.invert().multiply(delta.multiply(world)));
-  bone.updateWorldMatrix(true,true);
+  bone.updateWorldMatrix(true,false);
 }
 export function bendLimb(upper,lower,tip,target,pole){
   if(!upper||!lower||!tip)return false;
@@ -54,7 +54,7 @@ function orientHand(m,body,side,sign,hand,open,aimPitch,fp){
    const cross=desired.clone().cross(up).normalize();
    const cur=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(lateral,normal,fwd)),dst=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(up,cross,desired));
    const world=hand.getWorldQuaternion(new T.Quaternion()),parent=hand.parent.getWorldQuaternion(new T.Quaternion());
-   hand.quaternion.copy(parent.invert().multiply(dst.multiply(cur.invert()).multiply(world)));hand.updateWorldMatrix(true,true);
+   hand.quaternion.copy(parent.invert().multiply(dst.multiply(cur.invert()).multiply(world)));hand.updateWorldMatrix(true,false);
    fwd.copy(middle.getWorldPosition(V()).sub(hand.getWorldPosition(V())).normalize());
    lateral.copy(index.getWorldPosition(V()).sub(little.getWorldPosition(V())));lateral.addScaledVector(fwd,-lateral.dot(fwd)).normalize();normal.copy(fwd).cross(lateral).normalize();
   }
@@ -74,7 +74,7 @@ function orientHand(m,body,side,sign,hand,open,aimPitch,fp){
   aimJoint(a,c,pa.clone().add(vc.applyAxisAngle(axis,curl)));
   let pc=c.getWorldPosition(V()),vd=d.getWorldPosition(V()).sub(pc).normalize();
   aimJoint(c,d,pc.add(vd.applyAxisAngle(axis,curl*.82)));
-  if(curl>.1){let local=axis.clone().applyQuaternion(d.getWorldQuaternion(new T.Quaternion()).invert());d.quaternion.multiply(new T.Quaternion().setFromAxisAngle(local,curl*.55));d.updateWorldMatrix(true,true)}
+  if(curl>.1){let local=axis.clone().applyQuaternion(d.getWorldQuaternion(new T.Quaternion()).invert());d.quaternion.multiply(new T.Quaternion().setFromAxisAngle(local,curl*.55));d.updateWorldMatrix(true,false)}
  }
  const ta=b[side+'ThumbMetacarpal']?.bone||b[side+'ThumbProximal']?.bone,tb=b[side+'ThumbMetacarpal']?b[side+'ThumbProximal']?.bone:b[side+'ThumbIntermediate']?.bone,tc=b[side+'ThumbDistal']?.bone;
  if(open<.72&&ta&&tb&&tc){let a=ta.getWorldPosition(V()),c=tc.getWorldPosition(V()),len=a.distanceTo(tb.getWorldPosition(V()))+tb.getWorldPosition(V()).distanceTo(c);
@@ -87,7 +87,7 @@ function orientHand(m,body,side,sign,hand,open,aimPitch,fp){
 const powers=new Set(Object.keys(abilities));
 const guns=new Set(['拳銃','連射銃','散弾銃']);
 export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
-  const b=m.bones;if(!fp&&b.spine){let lean=q.stun?-.20:q.air?-.10:Math.min(.16,(q.move||0)*.012);b.spine.bone.quaternion.copy(b.spine.rest).multiply(new T.Quaternion().setFromEuler(new T.Euler(lean,0,-(q.motionLean||0))))}for(const [name,o] of Object.entries(b))if(/Hand$|(?:Thumb|Index|Middle|Ring|Little)(?:Proximal|Intermediate|Distal|Metacarpal)$/.test(name))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,true);const rootQ=body.getWorldQuaternion(new T.Quaternion());
+  const b=m.bones;if(!fp&&b.spine){let lean=q.stun?-.20:q.air?-.10:Math.min(.16,(q.move||0)*.012);b.spine.bone.quaternion.copy(b.spine.rest).multiply(new T.Quaternion().setFromEuler(new T.Euler(lean,0,-(q.motionLean||0))))}for(const [name,o] of Object.entries(b))if(/Hand$|(?:Thumb|Index|Middle|Ring|Little)(?:Proximal|Intermediate|Distal|Metacarpal)$/.test(name))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,false);const rootQ=body.getWorldQuaternion(new T.Quaternion());
   const dir=(x,y,z)=>V(x,y,z).applyQuaternion(rootQ);
   const active=(q.anim||0)>.015,casting=!!q.castPower;
   const punch=active&&(q.act==='殴る'||q.act==='超強打'||q.act==='投げ'),ability=active&&powers.has(q.act),shoot=!casting&&!ability&&guns.has(q.weapon)&&q.weaponUntil>0;
@@ -134,6 +134,7 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
 // bone bindings and original textures remain the avatar's, not proxy arms.
 export function showOnlyArms(m,on){
   if(!m)return false;
+  if(on&&m.armOnly)return m.hasArmGeo;
   if(!on){if(m.armOnly){for(const e of m.armMasks||[]){e.mesh.geometry=e.original;e.mesh.visible=e.visible}m.armOnly=false}return true}
   if(!m.armMasks){
     const armBones=new Set();
