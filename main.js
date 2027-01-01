@@ -1,3 +1,4 @@
+import {powerLayout} from './hud-layout.mjs'
 import {stagePoint,stickVector,cameraDelta} from './touch-controls.mjs'
 import {abilities,POWER_CAPACITY} from './abilities.mjs'
 import {createSFX} from './sfx.js'
@@ -44,22 +45,25 @@ function movePower(e){if(castUI?.pointer!==e.pointerId)return;let pt=logicalPoin
 function finishPower(e,fire){if(!castUI||castUI.pointer!==e.pointerId)return;let old=castUI;castUI=null;old.button.classList.remove('charging');old.button.style.setProperty('--charge','0%');if(fire)hit(old.power);else sendCast({castCancel:true})}
 function updatePowerButtons(p){
  let box=$('lootSkills'),all=Object.entries(p?.bag||{}).filter(([a,n])=>abilities[a]&&n>0);
- // No pages: every acquired power keeps its own direct button.
- const stage=$('gameStage'),w=stage.clientWidth,h=stage.clientHeight,n=all.length;
- const rows=n<=3?1:n<=6?2:n<=18?3:4,cols=Math.max(1,Math.ceil(n/rows)),gap=n>12?3:4;
- const baseW=n<=6?52:n<=12?48:n<=18?44:41,baseH=n<=6?42:n<=12?38:n<=18?35:32;
- const freeW=w-$('actions').clientWidth-$('stick').clientWidth-58;
- const keyW=Math.max(24,Math.min(baseW,Math.floor((freeW-gap*(cols-1))/cols)));
- const keyH=Math.max(26,Math.min(baseH,Math.floor((h*.5-16-gap*(rows-1))/rows)));
- const font=n>18?9:Math.max(9,Math.min(11,Math.floor((keyW-4)/4)));
+ // Independent upper-right inventory. Only overflow reveals scroll arrows.
+ const stage=$('gameStage'),tray=$('powerTray'),layout=powerLayout(stage.clientWidth,stage.clientHeight,all.length);
+ tray.hidden=!all.length;
+ $('powerPrev').hidden=$('powerNext').hidden=!layout.scrolling;
+ box.style.setProperty('--power-rows',layout.rows);
+ box.style.setProperty('--power-w',layout.keyW+'px');
+ box.style.setProperty('--power-h',layout.keyH+'px');
+ box.style.setProperty('--power-gap',layout.gap+'px');
+ box.style.setProperty('--power-display-width',layout.width+'px');
  let entries=all;
- box.style.setProperty('--power-visible-cols',cols);box.style.setProperty('--power-w',keyW+'px');box.style.setProperty('--power-h',keyH+'px');box.style.setProperty('--power-gap',gap+'px');box.style.setProperty('--power-font',font+'px');box.style.setProperty('--power-count-font',n>18?'9px':'10px');
-
  for(let b of [...box.querySelectorAll('button')])if(!entries.some(([a])=>b.dataset.power===a)){if(castUI?.button===b)finishPower({pointerId:castUI.pointer},false);b.remove()}
  for(let [power,n] of entries){let b=[...box.querySelectorAll('button')].find(el=>el.dataset.power===power),meta=abilities[power];if(!b){b=document.createElement('button');b.className='powerKey';b.dataset.power=power;b.dataset.tier=meta.tier;b.style.setProperty('--ability-color',meta.color);let label=document.createElement('span');label.className='powerName';label.textContent=power;let count=document.createElement('b');count.className='powerCount';b.append(label,count);b.title=meta.charge?'タップで発動・長押しで溜め、ドラッグで照準':'タップで発動';b.onpointerdown=e=>startPower(b,power,e);b.onpointermove=movePower;b.onpointerup=e=>finishPower(e,true);b.onpointercancel=e=>finishPower(e,false);b.onlostpointercapture=e=>finishPower(e,false);b.onclick=e=>{if(e.detail===0&&!castUI)hit(power)};box.append(b)}
  b.querySelector('.powerCount').textContent='×'+n;
  }
+ refreshPowerScroll();
 }
+function refreshPowerScroll(){let box=$('lootSkills');$('powerPrev').disabled=box.scrollLeft<=1;$('powerNext').disabled=box.scrollLeft+box.clientWidth>=box.scrollWidth-1}
+$('lootSkills').addEventListener('scroll',refreshPowerScroll,{passive:true});
+for(let [id,dir] of [['powerPrev',-1],['powerNext',1]])$(id).onclick=()=>{let box=$('lootSkills'),first=box.querySelector('button');if(first)box.scrollBy({left:dir*(first.offsetWidth+7),behavior:'smooth'})};
 window.addEventListener('resize',()=>{if(!castUI&&started)updatePowerButtons(s.players[id])});
 // iOS can disregard viewport zoom limits. Keep native zoom gestures off the game
 // surface, while preserving scrolling and editing inside settings dialogs.
@@ -78,13 +82,13 @@ let chatLast='',chatSeen=0
 function showChat(){if(!$('chatLog'))return;$('chatLog').innerHTML=(s.chat||[]).slice(-30).map(m=>'<div><b>'+esc(m.from)+'</b> '+esc(m.text)+'</div>').join('');$('chatLog').scrollTop=$('chatLog').scrollHeight}
 on('chat',()=>{modal('チャット','<div id="chatLog"></div><form id="chatForm"><input id="chatText" maxlength="140" placeholder="メッセージ" autocomplete="off"><button>送信</button></form>');showChat();$('chatForm').onsubmit=e=>{e.preventDefault();let text=$('chatText').value.trim();if(text&&socket?.readyState===1){socket.send(JSON.stringify({chat:text}));$('chatText').value=''}}})
 function hit(a){if(!started||panel.open||!a)return;if(socket?.readyState===1)socket.send(JSON.stringify({attack:a,u:input()}))}
-for(let [b,a] of Object.entries({punch:'殴る',kick:'蹴る',grab:'投げ'})){$(b).onpointerdown=e=>{e.preventDefault();held=a;hit(a);$(b).setPointerCapture(e.pointerId)};$(b).onlostpointercapture=()=>held=''}
+for(let [b,a] of Object.entries({punch:'殴る',kick:'蹴る'})){$(b).onpointerdown=e=>{e.preventDefault();held=a;hit(a);$(b).setPointerCapture(e.pointerId)};$(b).onlostpointercapture=()=>held=''}
 const releaseButtons=[];
 function sendInput(){if(started&&online&&socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u:input()}))}
-for(let b of ['guard','jump']){
+for(let b of ['jump']){
  let owner=null;const el=$(b);
- el.onpointerdown=e=>{if(owner!==null)return;e.preventDefault();owner=e.pointerId;el.setPointerCapture(owner);el.classList.add('pressed');if(b==='guard')guard=true;else{jump=true;jumpUntil=performance.now()+140}sendInput()};
- const release=e=>{if(owner!==e.pointerId)return;owner=null;el.classList.remove('pressed');if(b==='guard')guard=false;else jump=false;sendInput()};
+ el.onpointerdown=e=>{if(owner!==null)return;e.preventDefault();owner=e.pointerId;el.setPointerCapture(owner);el.classList.add('pressed');jump=true;jumpUntil=performance.now()+140;sendInput()};
+ const release=e=>{if(owner!==e.pointerId)return;owner=null;el.classList.remove('pressed');jump=false;sendInput()};
  el.onpointerup=el.onpointercancel=el.onlostpointercapture=release;
  releaseButtons.push(()=>{if(owner!==null){const active=owner;owner=null;if(el.hasPointerCapture(active))el.releasePointerCapture(active)}});
 }
@@ -135,7 +139,7 @@ if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,ca
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
 if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?wait.toFixed(1)+'秒':'突進'
 $('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/100'
-$('hp').value=p.hp;$('grab').textContent=p.holding||p.heldRubble?'投げる':'掴む';$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
+$('hp').value=p.hp;$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
 }if(k!==bag){bag=k;updatePowerButtons(p)}
 if(castUI){let t=abilities[castUI.power].charge,f=t?Math.min(1,(performance.now()-castUI.at)/(t*1000)):0;castUI.button.style.setProperty('--charge',Math.round(f*100)+'%');$('aim').classList.toggle('charged',f>=1)}else $('aim').classList.remove('charged');
 try{sfx.update(s,p,yaw,dt)}catch(e){console.warn("audio update",e)}
@@ -176,7 +180,7 @@ setTimeout(async()=>{try{let d=await post('/api/connect',{type,code,resume});if(
 return w
 }
 
-const sourceFiles=['touch-controls.mjs','sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
+const sourceFiles=['hud-layout.mjs','touch-controls.mjs','sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
 async function sourceEditor(){
 modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button><button id="saveCode">履歴に保存</button><button id="exportCode">ファイル保存</button></div><label>保存履歴<select id="codeHistory"></select><button id="restoreCode">復元</button></label><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
 let original='',dir=window.onlineServer?location.origin:'https://teiyosan-ukb.onrender.com'

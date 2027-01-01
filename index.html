@@ -122,7 +122,7 @@ body{overscroll-behavior:none}
 }
 /* Compact translucent thumb controls, sized to the logical landscape stage. */
 #gameStage{container-type:size}
-#gameStage #hud{--edge:clamp(9px,2.3cqh,16px);--action:clamp(40px,12.5cqh,54px);--action-gap:5px;--action-block:calc(var(--action)*2 + var(--action-gap))}
+#gameStage #hud{--edge:clamp(9px,2.3cqh,16px);--action:clamp(54px,19cqh,78px);--action-gap:7px;--action-block:calc(var(--action)*2 + var(--action-gap))}
 #gameStage #stick{left:calc(var(--edge) + 8px);bottom:calc(var(--edge) + 37px);width:clamp(85px,26cqh,120px);height:clamp(85px,26cqh,120px);background:rgba(20,25,30,.18);border:1.5px solid #ffffff71}
 #gameStage #knob{width:42%;height:42%;background:#ffffff4d;border:1px solid #ffffff8a;pointer-events:none}
 #gameStage #stick.pressed{border-color:#ffffffb0;background:#ffffff14}
@@ -131,19 +131,28 @@ body{overscroll-behavior:none}
 #gameStage #hp{height:4px;background:#20283190}
 #gameStage #pos{font-size:10px;color:#fff;line-height:1.2}
 #gameStage #actions{grid-template-columns:repeat(2,var(--action));gap:var(--action-gap);bottom:calc(var(--edge) + 4px);right:var(--edge)}
-#gameStage #actions button{width:var(--action);min-width:var(--action);height:var(--action);border-radius:50%;font-size:12px;line-height:1.05;padding:1px;border-color:#ffffff76;background:#10182030!important}
-#gameStage #actions #jump{border-color:#ffffffa5;font-size:13px;grid-row:3;grid-column:2}
-#gameStage #actions #punch{grid-row:3;grid-column:1}
-#gameStage #actions #kick{grid-row:2;grid-column:2}
-#gameStage #actions #grab{grid-row:2;grid-column:1}
+#gameStage #actions button{width:var(--action);min-width:var(--action);height:var(--action);border-radius:50%;font-size:15px;font-weight:750;line-height:1.05;padding:1px;border-color:#ffffffa0;background:#10182054!important}
+#gameStage #actions #jump{border-color:#ffffffcc;font-size:16px;grid-row:2;grid-column:2}
+#gameStage #actions #punch{grid-row:2;grid-column:1}
+#gameStage #actions #kick{grid-row:1;grid-column:1}
 #gameStage #actions #run{grid-row:1;grid-column:2}
-#gameStage #actions #guard{grid-row:1;grid-column:1}
 #gameStage #actions button:active,#gameStage #actions button.pressed{background:#ffffff42!important;border-color:#fff}
 #gameStage #skills{right:calc(var(--edge) + var(--action-block) + 9px);max-width:calc(100% - var(--action-block) - 150px);bottom:calc(var(--edge) + 4px)}
-#gameStage #skills .equip{background:none;border:0;padding:0;gap:5px}
-#gameStage #skills .equip select{height:32px;border-radius:15px;background:#10182040!important}
-#gameStage #skills .equip #shoot{width:var(--action);height:var(--action);border-radius:50%;background:#10182030!important}
-#gameStage #lootSkills .powerKey{border-radius:12px;background:#10182040!important}
+#gameStage #skills .equip{background:none;border:0;padding:0;gap:6px;flex-direction:column;align-items:center}
+#gameStage #skills .equip select{width:var(--action);max-width:var(--action);min-width:0;height:34px;font-size:13px;border-radius:15px;background:#10182060!important}
+#gameStage #skills .equip #shoot{width:var(--action);min-width:var(--action);height:var(--action);padding:2px;font-size:15px;font-weight:750;border-radius:50%;border-color:#ffffffa0;background:#10182054!important}
+/* Large and isolated ability keys, above the aiming/attack cluster. */
+#gameStage #powerTray{position:absolute;top:calc(var(--edge) + 38px);right:var(--edge);display:flex;align-items:center;gap:5px;max-width:calc(100% - 2 * var(--edge));pointer-events:none}
+#gameStage #lootSkills{display:grid;grid-template-columns:none;grid-template-rows:repeat(var(--power-rows,1),var(--power-h,64px));grid-auto-flow:column;grid-auto-columns:var(--power-w,82px);gap:var(--power-gap,7px);width:var(--power-display-width,82px);max-width:none;justify-content:start;flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior:contain;pointer-events:auto;scroll-snap-type:x proximity;touch-action:none}
+#gameStage #lootSkills::-webkit-scrollbar{display:none}
+#gameStage #lootSkills .powerKey{width:var(--power-w,82px);height:var(--power-h,64px);min-width:0;padding:5px;gap:4px;border-radius:13px;border-width:1.5px;border-color:var(--ability-color)!important;background:#101820a6!important;scroll-snap-align:start;line-height:1.15}
+#gameStage #lootSkills .powerKey[data-tier="2"]{background:#302616ad!important}
+#gameStage #lootSkills .powerKey.charging{background:#202e3cdb!important;border-color:white!important}
+#gameStage #lootSkills .powerName{font-size:clamp(13px,3.9cqh,16px);font-weight:750;line-height:1.12;white-space:normal;word-break:normal;overflow-wrap:anywhere}
+#gameStage #lootSkills .powerCount{font-size:clamp(13px,3.6cqh,15px);color:var(--ability-color);line-height:1}
+#gameStage #powerTray .powerBrowse{width:34px;height:44px;flex:0 0 34px;border-radius:14px;font-size:23px;padding:0;background:#101820a0!important;pointer-events:auto}
+#gameStage #powerTray .powerBrowse:disabled{opacity:.33}
+
 #gameStage #aim{width:12px;height:12px;border:none;opacity:.72}
 #gameStage #aim:before{width:7px}#gameStage #aim:after{height:7px}
 #gameStage #top button{border-radius:16px;padding:5px 9px;background:#10182030!important}
@@ -152,6 +161,6 @@ body{overscroll-behavior:none}
 </style>
 <script>if(location.hostname==="nenmatsu-2026.onrender.com")location.replace("https://teiyosan-ukb.onrender.com/")</script><div id="gameStage"><canvas id="view"></canvas>
 <section id="home"><h1>低予算UKB</h1><div id="menu"><button id="start" class="main">スタート</button><button id="customizeHome">キャラクター</button></div></section>
-<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="skills"><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div><div id="lootSkills"></div></div><div id="actions"><button id="run" aria-label="突進">突進</button><button id="guard">防御</button><button id="jump">跳ぶ</button><button id="grab">掴む</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
+<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="powerTray" aria-label="取得した能力" hidden><button id="powerPrev" class="powerBrowse" aria-label="前の能力へ" hidden>‹</button><div id="lootSkills"></div><button id="powerNext" class="powerBrowse" aria-label="次の能力へ" hidden>›</button></div><div id="skills"><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div></div><div id="actions"><button id="run" aria-label="突進">突進</button><button id="jump">跳ぶ</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
 <div id="msg"></div></div><dialog id="panel"><button id="close">閉じる</button><h2 id="title"></h2><section id="body"></section><div id="err"></div></dialog>
 <script type=module src="main.js"></script></html>
