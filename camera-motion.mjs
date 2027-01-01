@@ -1,7 +1,7 @@
 // Local-only first-person camera motion. Never changes aim, simulation or network state.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const deg=Math.PI/180;
-const blast={'衝撃波':.6,'重力波':.5,'赤の爆発':.92,'紫の爆発':1,'建物崩落':.66,'木の倒壊':.28,'崩壊':.28,'稲妻':.48,'着弾':.2};
+const blast={'木の衝突':.24,'ガラスの衝突':.14,'土の衝突':.17,'瓦礫の衝突':.34,'衝撃波':.6,'重力波':.5,'赤の爆発':.92,'紫の爆発':1,'建物崩落':.66,'木の倒壊':.28,'崩壊':.28,'稲妻':.48,'着弾':.2};
 const attackKick={'殴る':.19,'蹴る':.31,'投げ':.36,'超強打':.72,'突進':.34,'拳銃':.21,'連射銃':.15,'散弾銃':.58,'引力':.31,'斥力':.62,'合成弾':.93,'衝撃波':.65,'重力波':.57,'直線光線':.47,'時空斬撃':.48,'稲妻':.50,'円環弾幕':.22,'星雨':.27,'念動力':.21,'星弾':.14,'扇状弾幕':.22,'螺旋弾幕':.22,'追尾弾':.15,'氷結':.27};
 const ZERO=Object.freeze({x:0,y:0,pitch:0,yaw:0,roll:0});
 export class CameraMotion {
@@ -34,10 +34,10 @@ export class CameraMotion {
     for(const e of fx||[]){
       if(!Number.isFinite(e.t)||e.t<worldTime-1.25)continue;
       const k=key(e);if(this.seen.has(k))continue;this.seen.set(k,e.t);
-      const a=blast[e.type]||0;if(!a)continue;
+      const a=(blast[e.type]||0)*(e.energy?clamp(Math.sqrt(e.energy/16000),.25,1.6):1);if(!a)continue;
       const d=Math.hypot(p.x-e.x,p.y-(e.y||0),p.z-e.z);
       const range=e.type==='建物崩落'?35:e.type==='崩壊'?12:25;
-      if(d<range)impulse=Math.max(impulse,a*(1-d/range)**2);
+      if(d<range){const strength=a*(1-d/range)**2;if(strength>impulse&&d>.5)this.side=clamp(((p.x-e.x)*Math.cos(p.yaw||0)+(p.z-e.z)*Math.sin(p.yaw||0))/d,-1,1)*strength;impulse=Math.max(impulse,strength)}
     }
     for(const [k,t] of this.seen)if(t<worldTime-2)this.seen.delete(k);
     this.trauma=Math.min(1,this.trauma*Math.exp(-dt*6.5)+impulse);this.side*=Math.exp(-dt*7);

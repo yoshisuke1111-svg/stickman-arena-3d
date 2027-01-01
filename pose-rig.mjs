@@ -74,19 +74,19 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       const base=arm.getWorldPosition(V()),sign=Math.sign(body.worldToLocal(base.clone()).x)||fallbackSign,len=base.distanceTo(fore.getWorldPosition(V()))+fore.getWorldPosition(V()).distanceTo(hand.getWorldPosition(V()));
       // Actual elbow pole is below and outside the shoulder, not a fake straight limb.
       let x=sign*.07,y=-.87,z=-sign*walk*.6+.16;
-      if(fp){x=sign*.23;y=-.015+sign*walk*.085;z=.73-sign*walk*.22}
+      if(fp){x=sign*.23;y=-.29+sign*walk*.13;z=.60-sign*walk*.22}
       if(q.air&&!q.fly&&!active){x=sign*.29;y=-.36;z=.45+(q.vy>0?.16:0)}
-      if(q.guard||q.holding){x=-sign*.08;y=fp?.07:-.22;z=.69}
+      if(q.guard||q.holding||q.heldRubble){x=-sign*.08;y=fp?.07:-.22;z=.69}
       if(punch){const attacking=(q.combo||1)%2?side==='right':side==='left';if(attacking||q.act==='超強打'||q.act==='投げ'){x=-sign*(.02+.13*hit);y=-.09+.23*hit;z=.58+.39*hit}else{x=sign*.14;y=fp?-.06:-.31;z=.65}}
       if(ability){const both=['合成弾','衝撃波','円環弾幕','障壁','重力波','時空斬撃'].includes(q.act);if(both||side==='right'){x=sign*(.13-.13*hit);y=-.14+.36*hit;z=.65+.29*hit}else if(fp){x=sign*.17;y=-.08;z=.62}}
       if(casting){const t=q.castProgress||0;x=sign*(.22+.09*t);y=-.15+.30*t;z=.48+.20*t}
       if(shoot){x=side==='right'?-.25:.38;y=-.14+(side==='right'?.13*hit:0);z=side==='right'?.90-.16*hit:.66}
       if(q.pose==='手を振る'&&side==='right'){x=.56;y=.53;z=.36+Math.sin((q.anim||0)*12)*.14}
-      if(q.stun){x=sign*.36;y=-.58;z=.2}
+      if(q.stun){const t=Math.min(1,q.stun*1.8);x=sign*(.34+.16*t);y=-.60+.25*t;z=.14+Math.min(.6,Math.hypot(q.vx||0,q.vz||0)*.012);if(q.air)y+=.18}
       if(fp){const c=Math.cos(aimPitch),s=Math.sin(aimPitch),yy=y*c-z*s;z=y*s+z*c;y=yy}
       const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.68,-.63,-.10),len);
       bendLimb(arm,fore,hand,goal,pole);
-      if(fp||punch||ability||casting||shoot||q.guard)orientHand(m,body,side,sign,hand,(ability||casting)?.90:shoot?.28:punch?.05:q.guard?.18:.36,fp?aimPitch:0,fp);
+      if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,(ability||casting)?.90:shoot?.28:punch?.05:q.guard?.12:q.heldRubble?.65:.18,fp?aimPitch:0,fp);
     }
     // Knee IK uses forward-facing knee and a planted/swinging foot target.
     const thigh=b[side+'UpperLeg']?.bone,shin=b[side+'LowerLeg']?.bone,foot=b[side+'Foot']?.bone;
@@ -95,7 +95,7 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       let stride=sign*walk*.53,up=Math.max(0,sign*walk)*.30,y=-.976+up,z=stride+.05;
       if(q.pose==='座る'){y=-.65;z=.68}
       if(q.pose==='寝る'){y=-.95;z=.05}
-      if(q.fly){y=-.89;z=-.12+sign*.12}else if(q.air){y=-.72+(q.vy>0?.05:0);z=side==='right'?.27:-.15}
+      if(q.stun&&q.air){y=-.65;z=.15+sign*.31}else if(q.fly){y=-.89;z=-.12+sign*.12}else if(q.air){y=-.72+(q.vy>0?.05:0);z=side==='right'?.27:-.15}
       if(active&&q.act==='蹴る'&&side==='right'){y=-.87+.76*hit;z=.05+.91*hit}
       let goal=h.clone().addScaledVector(dir(sign*.035,y,z),len),pole=h.clone().addScaledVector(dir(sign*.07,-.1,1),len);
       bendLimb(thigh,shin,foot,goal,pole);
