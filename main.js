@@ -8,7 +8,7 @@ import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.03,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=localStorage.getItem('winter.view')!=='third',cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
-const sfx=createSFX();let castUI=null,powerPage=0,powerPageSize=6;let shakeEnabled=localStorage.getItem("winter.cameraShake")!=="off";
+const sfx=createSFX();let castUI=null;let shakeEnabled=localStorage.getItem("winter.cameraShake")!=="off";
 let modelData=null,modelName='',modelShared='',uploadBusy=false;
 let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:1,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
 delete look.model;look.preset=Math.max(0,Math.min(presetNames.length-1,Math.round(Number(look.preset)||0)));save();preloadPreset(look.preset);
@@ -43,19 +43,21 @@ function movePower(e){if(castUI?.pointer!==e.pointerId)return;let pt=logicalPoin
 function finishPower(e,fire){if(!castUI||castUI.pointer!==e.pointerId)return;let old=castUI;castUI=null;old.button.classList.remove('charging');old.button.style.setProperty('--charge','0%');if(fire)hit(old.power);else sendCast({castCancel:true})}
 function updatePowerButtons(p){
  let box=$('lootSkills'),all=Object.entries(p?.bag||{}).filter(([a,n])=>abilities[a]&&n>0);
- const w=$('gameStage').clientWidth,cols=w<560?2:3;powerPageSize=cols*2;
- const pages=Math.max(1,Math.ceil(all.length/powerPageSize));powerPage=Math.max(0,Math.min(pages-1,powerPage));
- let entries=all.slice(powerPage*powerPageSize,(powerPage+1)*powerPageSize);
- box.style.setProperty('--power-visible-cols',Math.max(1,Math.min(cols,entries.length)));
- $('powerPages').hidden=pages===1;$('powerPage').textContent=(powerPage+1)+' / '+pages;$('prevPower').disabled=powerPage===0;$('nextPower').disabled=powerPage===pages-1;
+ // No pages: every acquired power keeps its own direct button.
+ const stage=$('gameStage'),w=stage.clientWidth,h=stage.clientHeight,n=all.length;
+ const rows=n<=3?1:n<=6?2:n<=18?3:4,cols=Math.max(1,Math.ceil(n/rows)),gap=n>12?3:4;
+ const baseW=n<=6?52:n<=12?48:n<=18?44:41,baseH=n<=6?42:n<=12?38:n<=18?35:32;
+ const keyW=Math.max(27,Math.min(baseW,Math.floor((w-235-gap*(cols-1))/cols)));
+ const keyH=Math.max(26,Math.min(baseH,Math.floor((h*.5-16-gap*(rows-1))/rows)));
+ const font=n>18?9:Math.max(9,Math.min(11,Math.floor((keyW-4)/4)));
+ let entries=all;
+ box.style.setProperty('--power-visible-cols',cols);box.style.setProperty('--power-w',keyW+'px');box.style.setProperty('--power-h',keyH+'px');box.style.setProperty('--power-gap',gap+'px');box.style.setProperty('--power-font',font+'px');box.style.setProperty('--power-count-font',n>18?'9px':'10px');
 
  for(let b of [...box.querySelectorAll('button')])if(!entries.some(([a])=>b.dataset.power===a)){if(castUI?.button===b)finishPower({pointerId:castUI.pointer},false);b.remove()}
  for(let [power,n] of entries){let b=[...box.querySelectorAll('button')].find(el=>el.dataset.power===power),meta=abilities[power];if(!b){b=document.createElement('button');b.className='powerKey';b.dataset.power=power;b.dataset.tier=meta.tier;b.style.setProperty('--ability-color',meta.color);let label=document.createElement('span');label.className='powerName';label.textContent=power;let count=document.createElement('b');count.className='powerCount';b.append(label,count);b.title=meta.charge?'タップで発動・長押しで溜め、ドラッグで照準':'タップで発動';b.onpointerdown=e=>startPower(b,power,e);b.onpointermove=movePower;b.onpointerup=e=>finishPower(e,true);b.onpointercancel=e=>finishPower(e,false);b.onlostpointercapture=e=>finishPower(e,false);b.onclick=e=>{if(e.detail===0&&!castUI)hit(power)};box.append(b)}
  b.querySelector('.powerCount').textContent='×'+n;
  }
 }
-on('prevPower',()=>{if(!castUI){powerPage--;updatePowerButtons(s.players[id])}});
-on('nextPower',()=>{if(!castUI){powerPage++;updatePowerButtons(s.players[id])}});
 window.addEventListener('resize',()=>{if(!castUI&&started)updatePowerButtons(s.players[id])});
 // iOS can disregard viewport zoom limits. Keep native zoom gestures off the game
 // surface, while preserving scrolling and editing inside settings dialogs.

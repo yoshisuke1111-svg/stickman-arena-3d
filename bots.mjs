@@ -6,12 +6,14 @@ const memories=new WeakMap(),names=['アオ','ミドリ','ハル','レン','ユ�
 const angle=(x,z)=>Math.atan2(x,-z),wrap=a=>Math.atan2(Math.sin(a),Math.cos(a)),rand=(a,b)=>a+Math.random()*(b-a)
 const memory=s=>{if(!memories.has(s))memories.set(s,new Map());return memories.get(s)}
 export function addBots(s,count=1,difficulty=30,mode='free',appearance=a=>a){
- const n=Math.min(MAX_BOTS-Object.values(s.players).filter(p=>p.bot).length,clamp(Math.floor(+count||0),0,MAX_BOTS))
+ const created=[];const n=Math.min(MAX_BOTS-Object.values(s.players).filter(p=>p.bot).length,clamp(Math.floor(+count||0),0,MAX_BOTS))
  for(let i=0;i<n;i++){
   const k=s.nextObject++,id='bot-'+k,slot=k%names.length,p=player(id,appearance({name:'BOT・'+names[slot],preset:slot+1,style:slot+1,outfit:slot+2,coat:['#497c9d','#607c66','#b27d52','#886da0','#72899e','#8b6353'][slot],height:1,width:1}))
   p.weapon='';p.bot={difficulty:clamp(Math.round(Number.isFinite(+difficulty)?+difficulty:30),0,100),mode:modes.includes(mode)?mode:'free'}
-  const loc=[[0,-18],[48,2],[-48,-6],[0,32],[3,49],[-96,3]][slot];spawn(p,...loc,s);p.yaw=rand(-Math.PI,Math.PI);s.players[id]=p
+  const loc=[[0,-18],[0,18],[-48,-6],[0,32],[0,-34],[-48,12]][slot];spawn(p,...loc,s);p.yaw=rand(-Math.PI,Math.PI);s.players[id]=p;created.push(p)
  }
+ // Let new free agents notice a nearby opponent rather than always chase a human.
+ for(const p of created){if(p.bot.mode!=='free')continue;const q=created.filter(q=>q!==p&&q.bot.mode==='free').sort((a,b)=>dist(p,a)-dist(p,b))[0];if(q)p.yaw=angle(q.x-p.x,q.z-p.z)+rand(-.35,.35)}
 }
 export function editBots(s,ids,difficulty,mode){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;if(Number.isFinite(difficulty))p.bot.difficulty=clamp(Math.round(difficulty),0,100);if(modes.includes(mode))p.bot.mode=mode;memory(s).delete(id)}}
 export function removeBots(s,ids,inputs){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;dropRubble(s,p);for(const q of Object.values(s.players)){if(q.holding===id)q.holding='';if(q.grabbedBy===id)q.grabbedBy=''}delete s.players[id];delete inputs[id];memory(s).delete(id)}}
@@ -20,7 +22,7 @@ function clear(s,p,yaw,d=2.1){let x=p.x,z=p.z;for(let k=.5;k<=d;k+=.5){x=p.x+Mat
 function bestRoute(s,p,desired){for(const offset of [0,.55,-.55,1.05,-1.05,1.75,-1.75,2.8])if(clear(s,p,desired+offset))return desired+offset;return null}
 function choose(s,p,m,skill){
  const fov=1.05+skill*.5,range=24+skill*48
- let q=Object.values(s.players).filter(q=>canTarget(p,q)&&dist(p,q)<range&&Math.abs(wrap(angle(q.x-p.x,q.z-p.z)-p.yaw))<fov&&visible(s,p,q,dist(p,q))).sort((a,b)=>dist(p,a)-dist(p,b))[0]
+ let q=Object.values(s.players).filter(q=>canTarget(p,q)&&dist(p,q)<range&&Math.abs(wrap(angle(q.x-p.x,q.z-p.z)-p.yaw))<fov&&visible(s,p,q,dist(p,q))).sort((a,b)=>dist(p,a)*(a.bot&&p.bot.mode==='free'?.78:1)-dist(p,b)*(b.bot&&p.bot.mode==='free'?.78:1))[0]
  if(q){m.target=q.id;m.lastSeen={x:q.x,z:q.z,y:q.y};m.seen=s.time}
  else{m.target=null;if(s.time-m.seen>2.2)m.lastSeen=null}
  if(!q&&!m.lastSeen){

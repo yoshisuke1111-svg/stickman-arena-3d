@@ -340,6 +340,67 @@ function fractureVolume(s,x,y,z,radius,force,limit=40){
 function damageWall(s,b,amount,origin){if(!b||!s.rules.destruction)return;let material=panelMaterial(b,origin),glass=material==='glass',key=b.key+(glass?':glass':''),threshold=glass?18:100,n=(s.damage[key]||0)+amount;
  if(n>=threshold){delete s.damage[key];breakAt(s,b,Math.max(1,amount/20),origin||{x:b.px,y:b.py,z:b.pz},glass?Math.min(.9,.35+amount*.01):null,material)}else if(Object.keys(s.damage).length<7000)s.damage[key]=n
 }
+// High-speed body collisions use the same continuous fracture geometry as
+// projectiles. A body has a finite kinetic-energy budget, not a teleport or
+// a fixed damage radius. Every wall reduces the remaining speed.
+const BODY_MASS=70,bodyEnergy=(vx,vy,vz)=>.5*BODY_MASS*(vx*vx+vy*vy+vz*vz);
+function bodyContacts(s,p,x,y,z,vx,vz){
+ const n=Math.hypot(vx,vz)||1,ux=-vz/n,uz=vx/n,h=clamp(p.look?.height||1,.75,1.25),hits=new Map();
+ for(let a of [.19,.79,1.42])for(let lateral of [-.28,0,.28]){
+  let px=x+ux*lateral,pz=z+uz*lateral,py=y+a*h,b=block(s,px,pz,py);if(!b)continue;
+  let contact=hits.get(b.key);if(!contact){contact={b,material:'glass',x:0,z:0,n:0};hits.set(b.key,contact)}
+  contact.x+=px;contact.z+=pz;contact.n++;if(panelMaterial(b,{x:px,y:py,z:pz})!=='glass')contact.material='concrete';
+ }
+ return [...hits.values()].map(c=>({...c,x:c.x/c.n,y:y+.80*h,z:c.z/c.n}))
+}
+function releaseImpactPieces(s,p,from,vx,vy,vz,speed){
+ let d=Math.hypot(vx,vy,vz)||1;
+ for(let b of s.debris.slice(from)){if(b.removed||b.heldBy)continue;const v=clamp(speed*.32*Math.sqrt(150/Math.max(30,rubbleMass(b))),3,32);
+  b.sleep=0;b.quiet=0;b.vx+=vx/d*v;b.vy+=vy/d*v+.55;b.vz+=vz/d*v;b.passageActor=p.id;b.passageUntil=s.time+.35;
+ }
+}
+function collisionEffect(s,p,energy,lost,pass,vx,vz,dash){
+ if(s.time<(p.wallHitAt||0))return;
+ p.wallHitAt=s.time+.12;
+ const damage=pass?Math.min(dash?4:7,Math.max(1,lost/12000)):Math.min(dash?12:30,Math.max(1,energy/12000));
+ p.hp=Math.max(0,p.hp-Math.round(damage)*s.rules.damage);p.healAt=s.time+9;
+ let n=Math.hypot(vx,vz)||1;p.hitDir={x:-vx/n,z:-vz/n,at:s.time};p.recoverUntil=s.time+(pass?.30:.85);
+ effect(s,{...p,energy:Math.max(lost,energy*.05)},'命中');
+}
+function bodyWallPass(s,p,x,y,z,vx,vy,vz,dash=false){
+ let hits=bodyContacts(s,p,x,y,z,vx,vz);if(!hits.length)return {pass:true,scale:1};
+ const energy=bodyEnergy(vx,vy,vz);let available=energy;
+ if(s.rules.destruction){
+  for(let round=0;round<2&&hits.length;round++){
+   let changed=false;
+   for(let c of hits){const b=c.b,normal=b.kind==='wallX'?Math.abs(vx):b.kind==='wallZ'?Math.abs(vz):Math.max(Math.abs(vy),Math.hypot(vx,vz)*.75);
+    const normalEnergy=.5*BODY_MASS*normal**2*(available/Math.max(1,energy));
+    // Glass is much easier to perforate than a structural wall/floor.
+    const work=c.material==='glass'?2600:b.kind==='slab'?24000:15500;
+    if(normalEnergy<work||available<work){if(normalEnergy>800)damageWall(s,b,Math.min(65,normalEnergy/work*65),c);continue}
+    const origin={x:c.x,y:b.kind==='slab'?b.py:c.y,z:c.z},radius=1.16+Math.min(.40,Math.sqrt(normalEnergy/180000)*.28),from=s.debris.length;
+    if(breakAt(s,b,Math.min(16,normalEnergy/7000),origin,radius,c.material)){
+     available-=work;changed=true;releaseImpactPieces(s,p,from,vx,vy,vz,Math.sqrt(2*available/BODY_MASS));
+    }
+   }
+   if(!changed)break;hits=bodyContacts(s,p,x,y,z,vx,vz);
+  }
+ }
+ const pass=hits.length===0,loss=energy-available;
+ collisionEffect(s,p,energy,loss,pass,vx,vz,dash);
+ return {pass,scale:pass?Math.sqrt(Math.max(0,available)/Math.max(1,energy)):0};
+}
+function rubbleBodyPass(s,p,b,vx,vy,vz,dash=false){
+ if(!b||b.removed||b.passageActor===p.id&&b.passageUntil>s.time)return {pass:true,scale:1};
+ const energy=bodyEnergy(vx,vy,vz),mass=rubbleMass(b),cost=clamp(700+mass*(b.kind===4?4:b.wood?8:13),800,230000);
+ if(!s.rules.destruction||b.frozen||energy<cost)return {pass:false,scale:0};
+ const from=s.debris.length,dir=Math.hypot(vx,vy,vz)||1;
+ damageRubble(s,b,Math.min(200,energy/900),{x:p.x,y:p.y+.75,z:p.z},Math.min(25,dir*.3));
+ if(b.removed)releaseImpactPieces(s,p,from,vx,vy,vz,dir);
+ else if(mass<850&&!b.structure){let speed=clamp(dir*BODY_MASS/(BODY_MASS+mass)*1.8,3,25);b.sleep=0;b.vx+=vx/dir*speed;b.vy+=vy/dir*speed+.5;b.vz+=vz/dir*speed;b.passageActor=p.id;b.passageUntil=s.time+.30}
+ else return {pass:false,scale:0};
+ return {pass:true,scale:Math.sqrt(Math.max(0,energy-cost)/Math.max(1,energy))};
+}
 function smash(s,x,y,z,vx,vz,strength=1){if(!s.rules.destruction)return;let d=rubbleAt(s,x,y,z,.35);if(d)damageRubble(s,d,strength*25,{x:x-vx,y,z:z-vz},strength*3);let b=block(s,x,z,y);if(b)breakAt(s,b,strength,{x,y,z});let t=treeAt(s,x,z,y);if(t)breakTree(s,t,vx,vz)}
 const shotSpecs={合成弾:[78,4.5],斥力:[46,1.5],星弾:[32,.56],扇状弾幕:[26,.42],螺旋弾幕:[24,.48],直線光線:[150,1.05],拳銃:[155,.35],連射銃:[170,.35],散弾銃:[125,.48],追尾弾:[20,.28],円環弾幕:[17,.26],星雨:[18,.4],時空斬撃:[65,1.3]};
 function projectile(s,p,a,dx,dy,dz,phase=0){if(s.shots.length>=240)return;let n=s.nextObject=(s.nextObject||0)+1,[fast,r]=shotSpecs[a]||[110,2],power=1+(p.lastCastPower===a?(p.lastCharge||0)*.45:0),range=attackData[a][0]*(1+(power-1)*.45),offset=weapons.includes(a)?0.65:Math.min(2,r+.5);s.shots.push({id:n,owner:p.id,type:a,x:p.x+dx*offset,y:p.y+1.18+dy*offset,z:p.z+dz*offset,vx:dx*fast,vy:dy*fast,vz:dz*fast,life:range/fast,r:r*(.85+.15*power),power,hit:{},phase})}
@@ -383,7 +444,7 @@ function beginDash(s,p,preferred){
  let x=q?q.x-p.x:Math.sin(p.yaw),z=q?q.z-p.z:-Math.cos(p.yaw),y=q?clamp(q.y-p.y,-Math.hypot(x,z)*.8,Math.hypot(x,z)*.8):p.air?-Math.sin(p.pitch||0):0;
  if(Math.hypot(x,y,z)<.01){x=Math.sin(p.yaw);z=-Math.cos(p.yaw);y=0}
  let n=Math.hypot(x,y,z)||1;cancelCast(p);if(p.heldRubble)dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);
- p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE,target:q?.id||'',travel:0};p.dashReady=s.time+DASH_COOLDOWN;
+ p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE,target:q?.id||'',travel:0,speed:DASH_SPEED};p.dashReady=s.time+DASH_COOLDOWN;
  p.yaw=Math.atan2(x,-z);p.pitch=-Math.atan2(y,Math.hypot(x,z));p.act='突進';p.anim=.38;p.impact=0;p.vx=p.dash.x*DASH_SPEED;p.vz=p.dash.z*DASH_SPEED;p.vy=p.dash.y*DASH_SPEED;effect(s,p,'突進');return true
 }
 function finishDash(p,hit=false){let d=p.dash;if(!d)return;p.dash=null;p.impact=0;p.vx=d.x*(hit?0:4);p.vz=d.z*(hit?0:4);p.vy=0;p.anim=.20;p.cool=Math.max(p.cool,.18)}
@@ -395,19 +456,21 @@ function advanceDash(s,p,dt){
  if(q&&!q.dead&&q.hp>0&&s.rules.pvp){let x=q.x-p.x,z=q.z-p.z,h=Math.hypot(x,z),y=clamp(q.y-p.y,-h*.8,h*.8),n=Math.hypot(x,y,z);
   if(n>.04){let f=1-Math.exp(-dt*6);d.x+=(x/n-d.x)*f;d.y+=(y/n-d.y)*f;d.z+=(z/n-d.z)*f;let k=Math.hypot(d.x,d.y,d.z)||1;d.x/=k;d.y/=k;d.z/=k}
  }
- const length=Math.min(d.remaining,DASH_SPEED*dt),steps=Math.max(1,Math.ceil(length/.32)),step=length/steps;
- p.yaw=Math.atan2(d.x,-d.z);p.pitch=-Math.atan2(d.y,Math.hypot(d.x,d.z));p.vx=d.x*DASH_SPEED;p.vy=d.y*DASH_SPEED;p.vz=d.z*DASH_SPEED;p.move=Math.min(22,Math.hypot(p.vx,p.vz));p.anim=Math.max(p.anim,.22);
- for(let i=0;i<steps;i++){
+ d.speed=Number.isFinite(d.speed)?d.speed:DASH_SPEED;
+ const steps=Math.max(1,Math.ceil(Math.min(d.remaining,d.speed*dt)/.25)),t=dt/steps;
+ p.yaw=Math.atan2(d.x,-d.z);p.pitch=-Math.atan2(d.y,Math.hypot(d.x,d.z));p.move=Math.min(22,d.speed);p.anim=Math.max(p.anim,.22);
+ for(let i=0;i<steps&&p.hp>0;i++){
+  const step=Math.min(d.remaining,d.speed*t);p.vx=d.x*d.speed;p.vy=d.y*d.speed;p.vz=d.z*d.speed;
   let x=clamp(p.x+d.x*step,-4999,4999),z=clamp(p.z+d.z*step,-4999,4999),y=clamp(p.y+d.y*step,-500,5000),ground=walkTerrain(x,z,s,p.y);
   if(ground>p.y+.6&&ground>y+.15){finishDash(p,true);break}y=Math.max(y,ground);
-  for(let h of [.75,1.42,.15]){let hit=block(s,x,z,y+h);if(hit&&s.rules.destruction)damageWall(s,hit,150,{x,y:y+h,z})}
-  if(block(s,x,z,y+.75)||block(s,x,z,y+1.42)||block(s,x,z,y+.15)){finishDash(p,true);effect(s,p,'命中');break}
-  let tree=treeAt(s,x,z,y+.8);if(tree){if(s.rules.destruction)breakTree(s,tree,d.x*20,d.z*20);if(treeAt(s,x,z,y+.8)){finishDash(p,true);break}}
+  let wall=bodyWallPass(s,p,x,y,z,p.vx,p.vy,p.vz,true);if(!wall.pass){finishDash(p,true);break}
+  d.speed*=wall.scale;
+  let tree=treeAt(s,x,z,y+.8);if(tree){if(s.rules.destruction&&d.speed>21){breakTree(s,tree,d.x*d.speed*.3,d.z*d.speed*.3);d.speed*=.94}if(treeAt(s,x,z,y+.8)){finishDash(p,true);break}}
   let b=rubbleAt(s,x,y+.75,z,.12,.4);
-  if(b){if(s.rules.destruction&&!b.frozen){damageRubble(s,b,75,{x:p.x,y:p.y+.75,z:p.z},15)}
-    if(!b.removed&&b.size>1.1){finishDash(p,true);break}}
+  if(b){let hit=rubbleBodyPass(s,p,b,d.x*d.speed,d.y*d.speed,d.z*d.speed,true);if(!hit.pass){finishDash(p,true);break}d.speed*=hit.scale}
+  if(d.speed<15||p.hp<=0){finishDash(p,true);break}
   let travel=Math.hypot(x-p.x,y-p.y,z-p.z);if(travel<1e-5){finishDash(p,true);break}
-  p.x=x;p.y=y;p.z=z;d.remaining=Math.max(0,d.remaining-step);d.travel+=travel;
+  p.x=x;p.y=y;p.z=z;d.remaining=Math.max(0,d.remaining-step);d.travel+=travel;p.vx=d.x*d.speed;p.vy=d.y*d.speed;p.vz=d.z*d.speed;
   if(s.rules.pvp){let enemy=Object.values(s.players).find(q=>q!==p&&!q.dead&&q.hp>0&&Math.hypot(q.x-x,q.z-z)<1.6&&Math.abs(q.y-y)<1.5);
    if(enemy){shove(s,p,enemy,64,10,23,d.x,d.z);finishDash(p,true);effect(s,p,'命中');break}}
   if(d.remaining<1e-5){finishDash(p);break}
@@ -499,10 +562,17 @@ else if(!air&&u.jump&&!p.jumpHeld){p.vy=Math.sqrt(2*3.6*s.rules.gravity);p.impac
 if((u.auto||u.counter&&target?.anim)&&Object.values(s.players).some(q=>q!==p&&!q.dead&&dist(p,q)<1.65&&(q.x-p.x)*Math.sin(p.yaw)-(q.z-p.z)*Math.cos(p.yaw)>0))attack(s,p,p.holding?'投げ':u.combo&&p.combo%3===2?'蹴る':'殴る')}
 let steps=Math.min(70,Math.ceil(Math.hypot(p.vx,p.vz)*dt/(p.impact?.32:.65))+1)
 for(let i=0;i<steps&&p.hp>0;i++){
-let t=dt/steps,x=clamp(p.x+p.vx*t,-4999,4999),z=clamp(p.z+p.vz*t,-4999,4999),b=block(s,x,z,p.y+.75),v=Math.hypot(p.vx,p.vz);let obstacle=rubbleAt(s,x,p.y+.8,z,.05,1.0);if(obstacle&&!obstacle.removed){if(p.impact&&v>15)damageRubble(s,obstacle,35+v,{x:p.x,y:p.y+.8,z:p.z},v*.25);else{x=p.x;z=p.z;p.vx*=.2;p.vz*=.2}}
-if(b){let normal=b.kind==='wallX'?Math.abs(p.vx):b.kind==='wallZ'?Math.abs(p.vz):v,energy=35*normal**2,impact=(p.impact||p.stun||air)&&normal>9;
- if(impact&&s.time>=(p.wallHitAt||0)){p.wallHitAt=s.time+.20;p.hp=Math.max(0,p.hp-Math.min(38,Math.max(1,Math.round((energy-2800)/900)))*s.rules.damage);p.healAt=s.time+9;effect(s,p,'命中');p.hitDir={x:-p.vx/(v||1),z:-p.vz/(v||1),at:s.time};p.recoverUntil=s.time+.85;if(s.rules.destruction&&energy>6000)damageWall(s,b,Math.min(270,energy/90),{x,y:p.y+.75,z})}
- if(!block(s,x,z,p.y+.75)){p.vx*=.78;p.vz*=.78}else{x=p.x;z=p.z;if(p.impact){p.vx*=-.17;p.vz*=-.17}}
+let t=dt/steps,x=clamp(p.x+p.vx*t,-4999,4999),z=clamp(p.z+p.vz*t,-4999,4999),v=Math.hypot(p.vx,p.vz),fastImpact=(p.impact||p.stun&&air)&&v>9;
+if(fastImpact){
+ let hit=bodyWallPass(s,p,x,p.y,z,p.vx,p.vy,p.vz);
+ if(!hit.pass){x=p.x;z=p.z;p.vx*=-.12;p.vz*=-.12}
+ else{p.vx*=hit.scale;p.vy*=hit.scale;p.vz*=hit.scale;
+  let debris=rubbleAt(s,x,p.y+.8,z,.05,.6);if(debris){let hit=rubbleBodyPass(s,p,debris,p.vx,p.vy,p.vz);if(!hit.pass){x=p.x;z=p.z;p.vx*=-.12;p.vz*=-.12}else{p.vx*=hit.scale;p.vy*=hit.scale;p.vz*=hit.scale}}
+ }
+}else{
+ let obstacle=rubbleAt(s,x,p.y+.8,z,.05,1.0);
+ if(obstacle&&!obstacle.removed&&!(obstacle.passageActor===p.id&&obstacle.passageUntil>s.time)){x=p.x;z=p.z;p.vx*=.2;p.vz*=.2}
+ if(block(s,x,z,p.y+.75)){x=p.x;z=p.z;if(p.impact){p.vx*=-.12;p.vz*=-.12}}
 }let tr=treeAt(s,x,z,p.y+.8);if(tr){if(s.rules.destruction&&v>18){breakTree(s,tr,p.vx*.22,p.vz*.22);p.vx*=.86;p.vz*=.86}else{x=p.x;z=p.z}}if(p.y< -450&&caveAt(p.x,p.z)&&!caveAt(x,z)&&terrain(x,z,s)>p.y+2){x=p.x;z=p.z;p.vx*=.25;p.vz*=.25}
 let h=walkTerrain(x,z,s,p.y);if(h>p.y+.55){if(p.impact&&v>70&&s.rules.destruction&&p.y>-440){crater(s,x,z,1,Math.min(24,v*.12));p.vx*=.78;p.vz*=.78}else{p.vx*=p.impact?-.12:.15;p.vz*=p.impact?-.12:.15}x=p.x;z=p.z}let ca=caveAt(x,z);if(ca&&p.y< -450&&terrain(x,z,s)>-470&&p.y+p.vy*t>-500+ca.h-2){p.y=-500+ca.h-2;p.vy=Math.min(0,p.vy)}
 p.x=x;p.z=z;let old=p.y
@@ -511,9 +581,9 @@ let next=clamp(p.y+p.vy*t,-500,5000),g=Math.max(floorAt(s,x,z,old+.08),rubbleFlo
 if(next<=g){if(p.vy<-14){effect(s,p,'命中');p.hp=Math.max(0,p.hp-Math.min(65,Math.floor(((-p.vy)**2-14**2)/27))*s.rules.damage);p.healAt=s.time+9;if(s.rules.destruction&&p.vy<-75&&p.y>-440)crater(s,x,z,1,Math.min(10,-p.vy*.06));p.vy*=-.22;p.vx*=.66;p.vz*=.66;p.stun=.25}else{p.vy=0;if(p.impact){p.vx*=Math.pow(.2,t);p.vz*=Math.pow(.2,t);if(v<2)p.impact=0}}p.y=g}else p.y=next
 }
 let debrisContact=rubbleAt(s,p.x,p.y+.78,p.z,.30,.25);
-if(!debrisContact)for(let d of s.debris){if(d.sleep||d.removed||d.frozen||d.heldBy||d._prevAt!==s.time||Math.hypot(d.vx,d.vy,d.vz)<6)continue;let ax=d._prevX,ay=d._prevY,az=d._prevZ,vx=d.x-ax,vy=d.y-ay,vz=d.z-az,len=vx*vx+vy*vy+vz*vz;if(len<.2)continue;let f=clamp(((p.x-ax)*vx+(p.y+.82-ay)*vy+(p.z-az)*vz)/len,0,1),r=.35+Math.min(1.5,Math.max(.25,Math.min(d.sx,d.sy,d.sz)*.5));if(Math.hypot(p.x-ax-vx*f,p.y+.82-ay-vy*f,p.z-az-vz*f)<r){debrisContact=d;break}}
+if(!debrisContact)for(let d of s.debris){if(d.sleep||d.removed||d.frozen||d.heldBy||d.passageActor===p.id&&d.passageUntil>s.time||d._prevAt!==s.time||Math.hypot(d.vx,d.vy,d.vz)<6)continue;let ax=d._prevX,ay=d._prevY,az=d._prevZ,vx=d.x-ax,vy=d.y-ay,vz=d.z-az,len=vx*vx+vy*vy+vz*vz;if(len<.2)continue;let f=clamp(((p.x-ax)*vx+(p.y+.82-ay)*vy+(p.z-az)*vz)/len,0,1),r=.35+Math.min(1.5,Math.max(.25,Math.min(d.sx,d.sy,d.sz)*.5));if(Math.hypot(p.x-ax-vx*f,p.y+.82-ay-vy*f,p.z-az-vz*f)<r){debrisContact=d;break}}
 
-if(debrisContact){let d=debrisContact,dx=p.x-d.x,dz=p.z-d.z,n=Math.hypot(dx,dz)||1,v=Math.hypot(d.vx,d.vy,d.vz);
+if(debrisContact&&!(debrisContact.passageActor===p.id&&debrisContact.passageUntil>s.time)){let d=debrisContact,dx=p.x-d.x,dz=p.z-d.z,n=Math.hypot(dx,dz)||1,v=Math.hypot(d.vx,d.vy,d.vz);
  if(d.sleep&&!d.frozen&&p.move>2&&d.size<1.2){d.sleep=0;d.quiet=0;d.vx=-dx/n*p.move*.45;d.vz=-dz/n*p.move*.45;d.vy=.7}
  if(!d.sleep&&!d.frozen&&!d.heldBy&&v>4.5&&p.stun<.08&&!(d.thrownBy===p.id&&s.time-d.thrownAt<.6)){let relative=(d.vx-p.vx)**2+(d.vy-p.vy)**2+(d.vz-p.vz)**2;p.vx+=d.vx*.23+dx/n*Math.min(8,v*.25);p.vz+=d.vz*.23+dz/n*Math.min(8,v*.25);p.vy=Math.max(p.vy,Math.min(5,v*.1));p.stun=.26;p.impact=1;p.hp=Math.max(0,p.hp-Math.min(55,Math.max(1,Math.round(.5*70*rubbleMass(d)/(70+rubbleMass(d))*relative/190)))*s.rules.damage);p.healAt=s.time+9;p.hitDir={x:dx/n,z:dz/n,at:s.time};p.recoverUntil=s.time+.75;dropRubble(s,p);effect(s,p,'命中')}
 }
