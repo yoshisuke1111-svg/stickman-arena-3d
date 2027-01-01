@@ -117,7 +117,7 @@ function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
 if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;$('start').disabled=true;$('start').textContent='3D表示に対応していません';console.error('Title render:',e)}}
 if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled)}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
-$('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+' / 100 HP'
+$('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/100'
 $('hp').value=p.hp;$('grab').textContent=p.holding||p.heldRubble?'投げる':'掴む';$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
 if(k!==bag){bag=k;updatePowerButtons(p)}
 if(castUI){let t=abilities[castUI.power].charge,f=t?Math.min(1,(performance.now()-castUI.at)/(t*1000)):0;castUI.button.style.setProperty('--charge',Math.round(f*100)+'%');$('aim').classList.toggle('charged',f>=1)}else $('aim').classList.remove('charged');
