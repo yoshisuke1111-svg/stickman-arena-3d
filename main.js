@@ -1,3 +1,4 @@
+import {stagePoint,stickVector,cameraDelta} from './touch-controls.mjs'
 import {abilities,POWER_CAPACITY} from './abilities.mjs'
 import {createSFX} from './sfx.js'
 import {MAX_MODEL,inspectModel} from './model-format.mjs'
@@ -8,14 +9,14 @@ import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 let s=initial(),id='',code='WORLD226',host=false,started=false,editing=false,peer,server,links=new Map(),inputs={},yaw=0,pitch=.03,mode=0,held='',keys={},sx=0,sz=0,fast=false,guard=false,jump=false,near=true,stream,mic=false,audios=new Map(),calls=new Map(),pose='',chosen='',timer,seq=0
 let resumeKey='',resumeAttempts=0,leaving=false,online=false,socket,autoFollow=false,autoAim=false,autoGuard=false,autoCounter=false,autoCombo=false,firstPerson=localStorage.getItem('winter.view')!=='third',cameraDistance=5.1,target='',voiceKit=createVoice(()=>({socket,s,id,near,volumes}));
-const sfx=createSFX();let castUI=null;let shakeEnabled=localStorage.getItem("winter.cameraShake")!=="off";
+const sfx=createSFX();let castUI=null;let shakeEnabled=localStorage.getItem("winter.cameraShake")!=="off";let lookSensitivity=Math.max(.5,Math.min(2,+localStorage.getItem("winter.sensitivity")||1)),motionStrength=Math.max(0,Math.min(1.5,+(localStorage.getItem("winter.motionStrength")??1)||0)),jumpUntil=0;
 let modelData=null,modelName='',modelShared='',uploadBusy=false;
 let look={name:'名無し',hair:'#242039',skin:'#ffcfb5',coat:'#d93b32',pants:'#27334e',trim:'#ffce67',eye:'#4a8baa',style:1,outfit:1,width:1,height:1,face:0,eyes:1,brow:1,hairLength:1,lower:0,shoe:0,body:0,accessory:0,preset:1,...JSON.parse(localStorage.getItem('winter.look')||'{}')}
 delete look.model;look.preset=Math.max(0,Math.min(presetNames.length-1,Math.round(Number(look.preset)||0)));save();preloadPreset(look.preset);
 const relayBase=()=>window.onlineServer?location.origin:'https://teiyosan-ukb.onrender.com';setModelFetcher(async key=>{let r=await fetch(relayBase()+'/api/avatar/'+code+'/'+key,{headers:{Authorization:'Bearer '+resumeKey}});if(!r.ok)throw Error('取得失敗');return r.arrayBuffer()});
 function msg(x){clearTimeout(timer);$('msg').textContent=x;timer=setTimeout(()=>$('msg').textContent='',2800)}
-function modal(t,html){$('title').textContent=t;$('body').innerHTML=html;$('err').textContent='';if(!panel.open)panel.showModal()}
-on('close',()=>panel.close());panel.onclose=()=>{editing=false;panel.className='';$('home').hidden=started;keys={};sx=sz=0}
+function modal(t,html){resetControls();$('title').textContent=t;$('body').innerHTML=html;$('err').textContent='';if(!panel.open)panel.showModal()}
+on('close',()=>panel.close());panel.onclose=()=>{editing=false;panel.className='';$('home').hidden=started;resetControls()}
 function save(){let a={...look};delete a.model;localStorage.setItem('winter.look',JSON.stringify(a))}
 async function shareModel(){if(!modelData||!online||!resumeKey||uploadBusy||modelShared&&s.players[id]?.look.model===modelShared&&look.model===modelShared)return;uploadBusy=true;try{let r=await fetch(relayBase()+'/api/avatar/'+code,{method:'POST',headers:{Authorization:'Bearer '+resumeKey,'Content-Type':'application/octet-stream'},body:modelData}),d=await r.json();if(!r.ok)throw Error(d.error||'共有失敗');modelShared=d.key;await parseModel(d.key,modelData);look.model=d.key;msg('モデルを共有しました')}catch(e){msg(e.message||'モデルを共有できません')}finally{uploadBusy=false}}
 function customize(){editing=true;$('home').hidden=true;panel.className='avatar'
@@ -39,7 +40,7 @@ function startPower(b,power,e){
  castUI={power,button:b,pointer:e.pointerId,at:performance.now(),last:logicalPoint(e)};
  b.classList.add('charging');sendCast({castStart:power});
 }
-function movePower(e){if(castUI?.pointer!==e.pointerId)return;let pt=logicalPoint(e),d=castUI.last;yaw+=(pt.x-d.x)*.0045;pitch=clamp(pitch+(pt.y-d.y)*.004,-1.22,1.22);castUI.last=pt;}
+function movePower(e){if(castUI?.pointer!==e.pointerId)return;let pt=logicalPoint(e),d=castUI.last;applyLook(pt.x-d.x,pt.y-d.y);castUI.last=pt;}
 function finishPower(e,fire){if(!castUI||castUI.pointer!==e.pointerId)return;let old=castUI;castUI=null;old.button.classList.remove('charging');old.button.style.setProperty('--charge','0%');if(fire)hit(old.power);else sendCast({castCancel:true})}
 function updatePowerButtons(p){
  let box=$('lootSkills'),all=Object.entries(p?.bag||{}).filter(([a,n])=>abilities[a]&&n>0);
@@ -47,7 +48,8 @@ function updatePowerButtons(p){
  const stage=$('gameStage'),w=stage.clientWidth,h=stage.clientHeight,n=all.length;
  const rows=n<=3?1:n<=6?2:n<=18?3:4,cols=Math.max(1,Math.ceil(n/rows)),gap=n>12?3:4;
  const baseW=n<=6?52:n<=12?48:n<=18?44:41,baseH=n<=6?42:n<=12?38:n<=18?35:32;
- const keyW=Math.max(27,Math.min(baseW,Math.floor((w-235-gap*(cols-1))/cols)));
+ const freeW=w-$('actions').clientWidth-$('stick').clientWidth-58;
+ const keyW=Math.max(24,Math.min(baseW,Math.floor((freeW-gap*(cols-1))/cols)));
  const keyH=Math.max(26,Math.min(baseH,Math.floor((h*.5-16-gap*(rows-1))/rows)));
  const font=n>18?9:Math.max(9,Math.min(11,Math.floor((keyW-4)/4)));
  let entries=all;
@@ -77,27 +79,38 @@ function showChat(){if(!$('chatLog'))return;$('chatLog').innerHTML=(s.chat||[]).
 on('chat',()=>{modal('チャット','<div id="chatLog"></div><form id="chatForm"><input id="chatText" maxlength="140" placeholder="メッセージ" autocomplete="off"><button>送信</button></form>');showChat();$('chatForm').onsubmit=e=>{e.preventDefault();let text=$('chatText').value.trim();if(text&&socket?.readyState===1){socket.send(JSON.stringify({chat:text}));$('chatText').value=''}}})
 function hit(a){if(!started||panel.open||!a)return;if(socket?.readyState===1)socket.send(JSON.stringify({attack:a,u:input()}))}
 for(let [b,a] of Object.entries({punch:'殴る',kick:'蹴る',grab:'投げ'})){$(b).onpointerdown=e=>{e.preventDefault();held=a;hit(a);$(b).setPointerCapture(e.pointerId)};$(b).onlostpointercapture=()=>held=''}
-for(let b of ['guard','jump']){$(b).onpointerdown=e=>{e.preventDefault();$(b).setPointerCapture(e.pointerId);if(b==='guard')guard=true;else jump=true};$(b).onlostpointercapture=()=>{if(b==='guard')guard=false;else jump=false}}
+const releaseButtons=[];
+function sendInput(){if(started&&online&&socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u:input()}))}
+for(let b of ['guard','jump']){
+ let owner=null;const el=$(b);
+ el.onpointerdown=e=>{if(owner!==null)return;e.preventDefault();owner=e.pointerId;el.setPointerCapture(owner);el.classList.add('pressed');if(b==='guard')guard=true;else{jump=true;jumpUntil=performance.now()+140}sendInput()};
+ const release=e=>{if(owner!==e.pointerId)return;owner=null;el.classList.remove('pressed');if(b==='guard')guard=false;else jump=false;sendInput()};
+ el.onpointerup=el.onpointercancel=el.onlostpointercapture=release;
+ releaseButtons.push(()=>{if(owner!==null){const active=owner;owner=null;if(el.hasPointerCapture(active))el.releasePointerCapture(active)}});
+}
 $('run').onpointerdown=e=>{e.preventDefault();hit('突進')};$('run').onclick=e=>{if(e.detail===0)hit('突進')}
-let drag,stick;
-function logicalPoint(e){let g=$('gameStage'),r=g.getBoundingClientRect();return matchMedia('(orientation:portrait)').matches?{x:e.clientY-r.top,y:r.right-e.clientX}:{x:e.clientX-r.left,y:e.clientY-r.top}}
+let drag=null,stick=null,stickOrigin=null;
+function logicalPoint(e){let g=$('gameStage'),r=g.getBoundingClientRect();return stagePoint(e.clientX,e.clientY,r,matchMedia('(orientation:portrait)').matches)}
 function logicalCenter(el){let r=el.getBoundingClientRect();return logicalPoint({clientX:r.x+r.width/2,clientY:r.y+r.height/2})}
-
-$('stick').onpointerdown=e=>{stick=e.pointerId;$('stick').setPointerCapture(stick);joystick(e)}
-function joystick(e){let center=logicalCenter($('stick')),p=logicalPoint(e),x=p.x-center.x,y=p.y-center.y,r=$('stick').clientWidth*.36,m=Math.max(r,Math.hypot(x,y));sx=x/m;sz=y/m;$('knob').style.transform='translate('+sx*r+'px,'+sz*r+'px)'}
-$('stick').onpointermove=e=>{if(stick===e.pointerId)joystick(e)};$('stick').onlostpointercapture=()=>{sx=sz=0;stick=null;$('knob').style.transform=''}
-$('view').onpointerdown=e=>{drag={...logicalPoint(e),pointerId:e.pointerId};$('view').setPointerCapture(e.pointerId);voiceKit.enable().catch(()=>{})}
-$('view').onpointermove=e=>{if(e.pointerId===drag?.pointerId){let p=logicalPoint(e);yaw+=(p.x-drag.x)*.005;pitch=clamp(pitch+(p.y-drag.y)*.0045,-1.22,1.22);drag={...p,pointerId:e.pointerId}}}
-$('view').onlostpointercapture=()=>drag=null
-window.onkeydown=e=>{if(panel.open||!started)return;keys[e.code]=true;if(!e.repeat){let a=({ShiftLeft:'突進',ShiftRight:'突進',KeyJ:'殴る',KeyK:'蹴る',KeyL:'投げ',KeyR:$('weaponSelect').value,KeyE:Object.keys(s.players[id]?.bag||{})[0]})[e.code]||Object.keys(s.players[id]?.bag||{})[Number(e.key)-1];if(a)hit(a)}}
-window.onkeyup=e=>keys[e.code]=false;window.onblur=()=>{keys={};sx=sz=0;held='';guard=jump=false;if(castUI)finishPower({pointerId:castUI.pointer},false)}
-function input(){if(panel.open)return {x:0,z:0,yaw,pitch,near,mic,pose};let x=sx+(+!!keys.KeyD)-(+!!keys.KeyA),z=sz+(+!!keys.KeyS)-(+!!keys.KeyW),l=Math.max(1,Math.hypot(x,z)),c=Math.cos(yaw),b=Math.sin(yaw)
-if(x||z)pose='';if(autoAim&&target&&s.players[target]&&s.players[id]){let a=s.players[target],b=s.players[id];yaw=Math.atan2(a.x-b.x,b.z-a.z)}return {target,follow:autoFollow,aim:autoAim,autoGuard,counter:autoCounter,combo:autoCombo,pitch,x:(x*c-z*b)/l,z:(x*b+z*c)/l,yaw,fast:false,guard:guard||keys.KeyF,jump:jump||keys.Space,recover:guard||keys.KeyF,near,mic,auto:mode===2,pose}}
+function applyLook(dx,dy){let g=$('gameStage'),a=cameraDelta(dx,dy,g.clientWidth,g.clientHeight,lookSensitivity);yaw=Math.atan2(Math.sin(yaw+a.yaw),Math.cos(yaw+a.yaw));pitch=clamp(pitch+a.pitch,-1.22,1.22)}
+function clearStick(){sx=sz=0;stick=null;stickOrigin=null;$('knob').style.transform='';$('stick').classList.remove('pressed')}
+function resetControls(){keys={};held='';guard=jump=false;jumpUntil=0;if(drag&&$('view').hasPointerCapture(drag.pointerId))$('view').releasePointerCapture(drag.pointerId);drag=null;if(stick!==null&&$('stick').hasPointerCapture(stick))$('stick').releasePointerCapture(stick);clearStick();for(const release of releaseButtons)release();if(castUI)finishPower({pointerId:castUI.pointer},false);for(let e of document.querySelectorAll('.pressed'))e.classList.remove('pressed')}
+$('stick').onpointerdown=e=>{if(stick!==null)return;e.preventDefault();stick=e.pointerId;$('stick').setPointerCapture(stick);stickOrigin=logicalCenter($('stick'));$('stick').classList.add('pressed');joystick(e);sendInput()}
+function joystick(e){let p=logicalPoint(e),r=$('stick').clientWidth*.34,v=stickVector(p.x-stickOrigin.x,p.y-stickOrigin.y,r);sx=v.x;sz=v.y;$('knob').style.transform='translate('+v.visualX+'px,'+v.visualY+'px)'}
+$('stick').onpointermove=e=>{if(stick===e.pointerId)joystick(e)};
+$('stick').onpointerup=$('stick').onpointercancel=$('stick').onlostpointercapture=e=>{if(stick===e.pointerId){clearStick();sendInput()}};
+$('view').onpointerdown=e=>{if(drag||panel.open||!started)return;e.preventDefault();drag={...logicalPoint(e),pointerId:e.pointerId};$('view').setPointerCapture(e.pointerId);voiceKit.enable().catch(()=>{})}
+$('view').onpointermove=e=>{if(e.pointerId===drag?.pointerId){let p=logicalPoint(e);applyLook(p.x-drag.x,p.y-drag.y);drag={...p,pointerId:e.pointerId}}}
+$('view').onpointerup=$('view').onpointercancel=$('view').onlostpointercapture=e=>{if(e.pointerId===drag?.pointerId)drag=null};
+window.onkeydown=e=>{if(panel.open||!started)return;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();keys[e.code]=true;if(!e.repeat){if(e.code==='Space')jumpUntil=performance.now()+140;let a=({ShiftLeft:'突進',ShiftRight:'突進',KeyJ:'殴る',KeyK:'蹴る',KeyL:'投げ',KeyR:$('weaponSelect').value,KeyE:Object.keys(s.players[id]?.bag||{})[0]})[e.code]||Object.keys(s.players[id]?.bag||{})[Number(e.key)-1];if(a)hit(a);else sendInput()}}
+window.onkeyup=e=>{keys[e.code]=false;sendInput()};window.onblur=()=>{resetControls();sendInput()};document.addEventListener('visibilitychange',()=>{if(document.hidden){resetControls();sendInput()}});
+function input(){if(panel.open)return {x:0,z:0,yaw,pitch,near,mic,pose};let x=sx+(+!!keys.KeyD)-(+!!keys.KeyA),z=sz+(+!!keys.KeyS)-(+!!keys.KeyW),l=Math.max(1,Math.hypot(x,z));
+if(x||z)pose='';if(autoAim&&target&&s.players[target]&&s.players[id]){let a=s.players[target],b=s.players[id];yaw=Math.atan2(a.x-b.x,b.z-a.z)}let c=Math.cos(yaw),b=Math.sin(yaw);return {target,follow:autoFollow,aim:autoAim,autoGuard,counter:autoCounter,combo:autoCombo,pitch,x:(x*c-z*b)/l,z:(x*b+z*c)/l,yaw,fast:false,guard:guard||keys.KeyF,jump:jump||keys.Space||performance.now()<jumpUntil,recover:guard||keys.KeyF,near,mic,auto:mode===2,pose}}
 on('settings',()=>{modal('設定','<label>攻撃<select id="mode"><option>手動</option><option>長押しで連打</option><option>オート</option></select></label><div class="row">'+['座る','寝る','手を振る'].map(a=>'<button data-pose="'+a+'">'+a+'</button>').join('')+'</div>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<label>'+esc(p.look.name)+'<input type=range min=0 max=1 step=.05 data-vol="'+esc(p.id)+'" value="'+(volumes[p.id]??1)+'"></label>').join('')+'<div class="row"><button id="full">全画面</button><button id="exit">退出</button></div>')
 $('mode').selectedIndex=mode;$('mode').onchange=e=>mode=e.target.selectedIndex
 for(let b of document.querySelectorAll('[data-pose]'))b.onclick=()=>{pose=b.dataset.pose;panel.close()}
 for(let v of document.querySelectorAll('[data-vol]'))v.oninput=()=>volumes[v.dataset.vol]=+v.value
-on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('exit',()=>{if(confirm('退出しますか？')){leaving=true;sessionStorage.removeItem('winter.resume');if(online&&socket?.readyState===1)socket.send(JSON.stringify({leave:true}));setTimeout(()=>location.reload(),160)}});let change=document.createElement('button');change.textContent='着替える';change.onclick=customize;$('body').append(change);let auto=document.createElement('div');auto.innerHTML='<label>ロックオン<select id="lock"><option value="">なし</option>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.look.name)+'</option>').join('')+'</select></label><label>自動追尾<input id="af" type="checkbox"></label><label>自動で向く<input id="aa" type="checkbox"></label><label>自動防御<input id="ag" type="checkbox"></label><label>自動反撃<input id="ac" type="checkbox"></label><label>連続攻撃<input id="co" type="checkbox"></label><label>一人称視点<input id="fp" type="checkbox"></label><label>画面の揺れ<input id="shake" type="checkbox"></label><label>効果音<input id="sfx" type="checkbox"></label><label>カメラ距離<input type="range" id="cd" min="3" max="12" step=".5"></label>'; $('body').append(auto);$('lock').value=target;$('lock').onchange=e=>target=e.target.value;for(let [k,v] of [['af',autoFollow],['aa',autoAim],['ag',autoGuard]])$(k).checked=v;$('af').onchange=e=>autoFollow=e.target.checked;$('aa').onchange=e=>autoAim=e.target.checked;$('ag').onchange=e=>autoGuard=e.target.checked;$('ac').checked=autoCounter;$('co').checked=autoCombo;$('fp').checked=firstPerson;$('shake').checked=shakeEnabled;$('sfx').checked=sfx.enabled;$('sfx').onchange=e=>sfx.setEnabled(e.target.checked);$('shake').onchange=e=>{shakeEnabled=e.target.checked;localStorage.setItem('winter.cameraShake',shakeEnabled?'on':'off')};$('cd').value=cameraDistance;$('ac').onchange=e=>autoCounter=e.target.checked;$('co').onchange=e=>autoCombo=e.target.checked;$('fp').onchange=e=>{firstPerson=e.target.checked;localStorage.setItem('winter.view',firstPerson?'first':'third')};$('cd').oninput=e=>cameraDistance=+e.target.value})
+on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('exit',()=>{if(confirm('退出しますか？')){leaving=true;sessionStorage.removeItem('winter.resume');if(online&&socket?.readyState===1)socket.send(JSON.stringify({leave:true}));setTimeout(()=>location.reload(),160)}});let change=document.createElement('button');change.textContent='着替える';change.onclick=customize;$('body').append(change);let auto=document.createElement('div');auto.innerHTML='<label>ロックオン<select id="lock"><option value="">なし</option>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.look.name)+'</option>').join('')+'</select></label><label>自動追尾<input id="af" type="checkbox"></label><label>自動で向く<input id="aa" type="checkbox"></label><label>自動防御<input id="ag" type="checkbox"></label><label>自動反撃<input id="ac" type="checkbox"></label><label>連続攻撃<input id="co" type="checkbox"></label><label>一人称視点<input id="fp" type="checkbox"></label><label>画面の揺れ<input id="shake" type="checkbox"></label><label>揺れの強さ<input id="motionStrength" type="range" min="0" max="1.5" step=".1"></label><label>視点感度<input id="lookSensitivity" type="range" min=".5" max="2" step=".1"></label><label>効果音<input id="sfx" type="checkbox"></label><label>カメラ距離<input type="range" id="cd" min="3" max="12" step=".5"></label>'; $('body').append(auto);$('lock').value=target;$('lock').onchange=e=>target=e.target.value;for(let [k,v] of [['af',autoFollow],['aa',autoAim],['ag',autoGuard]])$(k).checked=v;$('af').onchange=e=>autoFollow=e.target.checked;$('aa').onchange=e=>autoAim=e.target.checked;$('ag').onchange=e=>autoGuard=e.target.checked;$('ac').checked=autoCounter;$('co').checked=autoCombo;$('fp').checked=firstPerson;$('shake').checked=shakeEnabled;$('sfx').checked=sfx.enabled;$('sfx').onchange=e=>sfx.setEnabled(e.target.checked);$('shake').onchange=e=>{shakeEnabled=e.target.checked;localStorage.setItem('winter.cameraShake',shakeEnabled?'on':'off')};$('motionStrength').value=motionStrength;$('motionStrength').oninput=e=>{motionStrength=+e.target.value;localStorage.setItem('winter.motionStrength',motionStrength)};$('lookSensitivity').value=lookSensitivity;$('lookSensitivity').oninput=e=>{lookSensitivity=+e.target.value;localStorage.setItem('winter.sensitivity',lookSensitivity)};$('cd').value=cameraDistance;$('ac').onchange=e=>autoCounter=e.target.checked;$('co').onchange=e=>autoCombo=e.target.checked;$('fp').onchange=e=>{firstPerson=e.target.checked;localStorage.setItem('winter.view',firstPerson?'first':'third')};$('cd').oninput=e=>cameraDistance=+e.target.value})
 const labels={gravity:'重力',force:'吹っ飛び倍率',speed:'移動速度',uses:'キューブ使用回数',delay:'再出現までの秒数',respawn:'復活までの秒数',range:'声が届く距離',night:'夜（0か1）',snow:'降雪（0か1）',pvp:'対人戦（0か1）',destruction:'破壊（0か1）',damage:'ダメージ倍率',capacity:'能力の最大種類数'}
 const limits=[[2,100],[.1,3],[2,28],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1],[0,1],[0,1],[0,3],[1,POWER_CAPACITY]]
 function valid(r){if(!r||Object.keys(r).length!==Object.keys(labels).length)throw Error();Object.keys(labels).forEach((k,i)=>{let v=r[k];if(!Number.isFinite(v)||v<limits[i][0]||v>limits[i][1]||i>=3&&k!=='damage'&&!Number.isInteger(v))throw Error()});return r}
@@ -118,9 +131,9 @@ let last=0,bag='',lastLoot='',hudAt=0,receivedAt=performance.now(),titleWorld=in
 function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
 if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;$('start').disabled=true;$('start').textContent='3D表示に対応していません';console.error('Title render:',e)}}
 if(started&&s.players[id]?.dash){const d=s.players[id].dash;yaw=Math.atan2(d.x,-d.z);pitch=clamp(-Math.atan2(d.y,Math.hypot(d.x,d.z)),-1.22,1.22)}
-if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled)}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
+if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled,motionStrength,Math.max(0,(performance.now()-receivedAt)/1000))}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
-if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?'突進 '+wait.toFixed(1):'突進'
+if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?wait.toFixed(1)+'秒':'突進'
 $('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/100'
 $('hp').value=p.hp;$('grab').textContent=p.holding||p.heldRubble?'投げる':'掴む';$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
 }if(k!==bag){bag=k;updatePowerButtons(p)}
@@ -144,7 +157,7 @@ if(fragments)debris=fragments.map(unpack);else if(fragmentDelta||fragmentRemoved
 s={...s,...n,debris}}else s=n;let newest=s.chat?.at(-1);if(newest&&newest.id!==chatLast){chatLast=newest.id;showChat();if(started&&!$('chatLog'))msg(newest.from+'：'+newest.text)}
 if(!finished){finished=true;clearTimeout(timeout);begin();voiceKit.enable().catch(()=>{});if(modelData&&!resuming)shareModel()}
 };
-w.onclose=()=>{if(w!==sock||leaving||ended)return;if(!accepted&&!fall){fallback();return}clearTimeout(timeout);ended=true;online=false;stopVoice();started=false;$('hud').hidden=true;$('home').hidden=false;if(panel.open)panel.close();$('start').disabled=true;$('start').textContent='再接続中…';
+w.onclose=()=>{if(w!==sock||leaving||ended)return;resetControls();if(!accepted&&!fall){fallback();return}clearTimeout(timeout);ended=true;online=false;stopVoice();started=false;$('hud').hidden=true;$('home').hidden=false;if(panel.open)panel.close();$('start').disabled=true;$('start').textContent='再接続中…';
 if(resuming&&!accepted&&resumeAttempts<5){resumeKey='';sessionStorage.removeItem('winter.resume');resumeAttempts++;setTimeout(()=>onlineConnect(false),500);return}
 if(resumeKey&&(accepted||finished)&&resumeAttempts<5){resumeAttempts++;setTimeout(()=>onlineConnect(true),1200+resumeAttempts*500);return}
 if(!accepted&&resumeAttempts<4){resumeAttempts++;setTimeout(()=>onlineConnect(false),1800*resumeAttempts);return}
@@ -163,7 +176,7 @@ setTimeout(async()=>{try{let d=await post('/api/connect',{type,code,resume});if(
 return w
 }
 
-const sourceFiles=['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
+const sourceFiles=['touch-controls.mjs','sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
 async function sourceEditor(){
 modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button><button id="saveCode">履歴に保存</button><button id="exportCode">ファイル保存</button></div><label>保存履歴<select id="codeHistory"></select><button id="restoreCode">復元</button></label><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
 let original='',dir=window.onlineServer?location.origin:'https://teiyosan-ukb.onrender.com'

@@ -657,10 +657,11 @@ let dx=clamp(+u.x||0,-1,1),dz=clamp(+u.z||0,-1,1),speed=s.rules.speed
 p.yaw=Number.isFinite(u.yaw)?u.yaw:p.yaw;p.pitch=Number.isFinite(u.pitch)?u.pitch:0;p.guard=!!u.guard;p.near=!!u.near;p.mic=!!u.mic;p.pose=['座る','手を振る','寝る'].includes(u.pose)?u.pose:''
 let target=s.players[u.target]
 if(target&&target!==p&&!target.dead){let x=target.x-p.x,z=target.z-p.z,d=Math.hypot(x,z);if(u.aim)p.yaw=Math.atan2(x,-z);if(u.follow&&d>1.1){dx=x/d;dz=z/d;speed=s.rules.speed}if(u.autoGuard&&target.anim&&dist(p,target)<3)p.guard=true}
+let inputMagnitude=Math.hypot(dx,dz);if(inputMagnitude>1){dx/=inputMagnitude;dz/=inputMagnitude}
 let ground=Math.max(floorAt(s,p.x,p.z,p.y),rubbleFloor(s,p.x,p.z,p.y+.05)),air=p.y>ground+.06
 p.air=air;p.move=Math.min(22,Math.hypot(p.vx,p.vz))
 if(p.dash){advanceDash(s,p,dt);continue}
-if(!p.stun){if((!air&&!p.impact)||p.fly){let a=1-Math.exp(-dt*9);p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(!p.impact){let a=1-Math.exp(-dt*4.3);p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(u.recover){p.vx*=.92;p.vz*=.92;p.vy=Math.max(-15,p.vy);p.impact=0}
+if(!p.stun){if((!air&&!p.impact)||p.fly){let a=1-Math.exp(-dt*(inputMagnitude<.08?15:12));p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(!p.impact){let a=1-Math.exp(-dt*4.3);p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(u.recover){p.vx*=.92;p.vz*=.92;p.vy=Math.max(-15,p.vy);p.impact=0}
 if(p.fly)p.vy+=( (u.jump?15:u.guard?-15:0)-p.vy)*Math.min(1,dt*6)
 else if(!air&&u.jump&&!p.jumpHeld){p.vy=Math.sqrt(2*3.6*s.rules.gravity);p.impact=0}p.jumpHeld=!!u.jump
 if((u.auto||u.counter&&target?.anim)&&Object.values(s.players).some(q=>q!==p&&!q.dead&&dist(p,q)<1.65&&(q.x-p.x)*Math.sin(p.yaw)-(q.z-p.z)*Math.cos(p.yaw)>0))attack(s,p,p.holding?'投げ':u.combo&&p.combo%3===2?'蹴る':'殴る')}

@@ -1,54 +1,78 @@
-// Local-only first-person camera motion. Never changes aim, simulation or network state.
+// Visual-only first-person motion; never changes the authoritative aim or physics.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const deg=Math.PI/180;
-const blast={'木の衝突':.24,'ガラスの衝突':.14,'土の衝突':.17,'瓦礫の衝突':.34,'衝撃波':.6,'重力波':.5,'赤の爆発':.92,'紫の爆発':1,'建物崩落':.66,'木の倒壊':.28,'崩壊':.28,'稲妻':.48,'着弾':.2};
-const attackKick={'殴る':.19,'蹴る':.31,'投げ':.36,'超強打':.72,'突進':.34,'拳銃':.21,'連射銃':.15,'散弾銃':.58,'引力':.31,'斥力':.62,'合成弾':.93,'衝撃波':.65,'重力波':.57,'直線光線':.47,'時空斬撃':.48,'稲妻':.50,'円環弾幕':.22,'星雨':.27,'念動力':.21,'星弾':.14,'扇状弾幕':.22,'螺旋弾幕':.22,'追尾弾':.15,'氷結':.27};
-const ZERO=Object.freeze({x:0,y:0,pitch:0,yaw:0,roll:0});
+const deg=Math.PI/180, TAU=2*Math.PI;
+const smooth=(a,b,dt,k)=>a+(b-a)*(1-Math.exp(-dt*k));
+const ZERO=Object.freeze({x:0,y:0,pitch:0,yaw:0,roll:0,fov:0,walk:0});
+// [strength, audible/visible shock radius]. Range from charged abilities extends the radius.
+export const blastProfiles={
+ '木の衝突':[.22,15],'ガラスの衝突':[.12,10],'土の衝突':[.17,14],'瓦礫の衝突':[.38,24],
+ '衝撃波':[.78,65],'重力波':[.72,70],'赤の爆発':[.86,75],'紫の爆発':[1,95],
+ '建物崩落':[.68,70],'木の倒壊':[.26,25],'崩壊':[.22,18],'稲妻':[.46,35],'着弾':[.18,15],
+ '弾幕着弾':[.27,25],'天衝着弾':[.87,90],'流星着弾':[1,115],'震天波展開':[.92,125],
+ '震天衝突':[.62,60],'雷嵐着弾':[.87,90],'断層着弾':[.72,70],'星冠爆発':[.92,95],
+ '圧縮爆発':[.86,80],'隕石着弾':[1,120],'雷柱着弾':[.88,90],'地裂衝突':[.65,65],
+ '超強打':[.50,40],'旋風中心':[.42,45],'突進':[.09,12]
+};
+const attackKick={'殴る':.17,'蹴る':.29,'投げ':.34,'超強打':.58,'突進':.34,'拳銃':.22,'連射銃':.15,'散弾銃':.48,'引力':.28,'斥力':.52,'合成弾':.76,'衝撃波':.62,'重力波':.57,'直線光線':.47,'時空斬撃':.48,'稲妻':.50,'円環弾幕':.22,'星雨':.27,'念動力':.21,'星弾':.14,'扇状弾幕':.22,'螺旋弾幕':.22,'追尾弾':.15,'氷結':.27,'天衝砲':.68,'流星群':.55,'震天波':.75,'雷嵐':.56,'真空断層':.55,'星冠弾':.64};
+export function blastStrength(e,p){
+ const profile=blastProfiles[e.type];if(!profile)return 0;
+ const [base,radius]=profile,range=Math.max(radius,Math.min(180,(e.range||0)*2.2));
+ const d=Math.hypot(p.x-e.x,p.y-(e.y||0),p.z-e.z);
+ if(d>=range)return 0;
+ const energy=e.energy>0?clamp(Math.sqrt(e.energy/16000),.25,1.6):1;
+ return clamp(base*energy*(1-d/range)**1.55,0,1);
+}
 export class CameraMotion {
-  constructor(){this.reset()}
-  reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.side=0;this.clock=0;this.seen=new Map()}
-  update(p,fx,dt,ground,worldTime,enabled){
-    const valid=p?.id&&!p.dead&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
-    if(!enabled||!valid){this.reset();return ZERO}
-    dt=clamp(Number.isFinite(dt)?dt:0,0,.1);
-    const v=Math.hypot(p.vx||0,p.vz||0);
-    const grounded=!p.fly&&!p.grabbedBy&&p.y<=ground+.14&&Math.abs(p.vy||0)<1.4;
-    const snapshot={x:p.x,y:p.y,z:p.z,hp:p.hp,vy:p.vy||0,grounded,act:p.act,anim:p.anim||0,time:worldTime};
-    const key=e=>e.id??[e.t,e.type,e.x,e.y,e.z].join(':');
-    // Clear state on respawn, teleport, connection change or viewing-mode switch.
-    if(this.id!==p.id||!this.prev||worldTime<this.prev.time||Math.hypot(p.x-this.prev.x,p.y-this.prev.y,p.z-this.prev.z)>18){
-      this.reset();this.id=p.id;this.prev=snapshot;
-      for(const e of fx||[])this.seen.set(key(e),e.t);
-      return ZERO;
-    }
-    const last=this.prev;
-    let impulse=0;
-    this.clock+=dt;
-    // Walk sway uses actual horizontal speed, only while feet are on the ground.
-    const locomotion=grounded&&!p.freeze&&!p.stun&&!p.pose&&!p.dash?clamp(v/16,0,1):0;
-    this.amp+=(locomotion-this.amp)*(1-Math.exp(-dt*13));
-    this.phase=(this.phase+Math.min(16,v)*dt*1.8)%(Math.PI*2);
-    if(!last.grounded&&grounded&&last.vy<-1.3)impulse=Math.max(impulse,clamp(-last.vy*.065,.14,.85));
-    if(last.hp>p.hp){impulse=Math.max(impulse,clamp(.24+(last.hp-p.hp)*.025,.24,1));if(p.hitDir)this.side=clamp(p.hitDir.x*Math.cos(p.yaw||0)+p.hitDir.z*Math.sin(p.yaw||0),-1,1)}
-    if(p.anim>.03&&(p.act!==last.act||p.anim>last.anim+.075))impulse=Math.max(impulse,attackKick[p.act]||.045);
-    for(const e of fx||[]){
-      if(!Number.isFinite(e.t)||e.t<worldTime-1.25)continue;
-      const k=key(e);if(this.seen.has(k))continue;this.seen.set(k,e.t);
-      const a=(blast[e.type]||0)*(e.energy?clamp(Math.sqrt(e.energy/16000),.25,1.6):1);if(!a)continue;
-      const d=Math.hypot(p.x-e.x,p.y-(e.y||0),p.z-e.z);
-      const range=e.type==='建物崩落'?35:e.type==='崩壊'?12:25;
-      if(d<range){const strength=a*(1-d/range)**2;if(strength>impulse&&d>.5)this.side=clamp(((p.x-e.x)*Math.cos(p.yaw||0)+(p.z-e.z)*Math.sin(p.yaw||0))/d,-1,1)*strength;impulse=Math.max(impulse,strength)}
-    }
-    for(const [k,t] of this.seen)if(t<worldTime-2)this.seen.delete(k);
-    this.trauma=Math.min(1,this.trauma*Math.exp(-dt*6.5)+impulse);this.side*=Math.exp(-dt*7);
-    const j=this.trauma**1.35,t=this.clock,a=this.amp,f=this.phase;
-    this.prev=snapshot;
-    return {
-      x:Math.sin(f)*a*.022+this.side*.065+(Math.sin(t*47)+.35*Math.sin(t*81))*j*.046,
-      y:-Math.cos(2*f)*a*.027+(Math.cos(t*41)+.34*Math.cos(t*73))*j*.058,
-      pitch:(Math.sin(2*f)*a*.36+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.3)*deg,
-      yaw:(Math.sin(f)*a*.19+(Math.cos(t*35)+.34*Math.sin(t*89))*j*2.8)*deg,
-      roll:(Math.sin(f)*a*.56+this.side*3.2+(Math.sin(t*44)+.32*Math.cos(t*83))*j*2.6)*deg
-    };
+ constructor(){this.reset()}
+ reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.side=0;this.clock=0;this.lean=0;this.brake=0;this.land=0;this.landV=0;this.fov=0;this.seen=new Map()}
+ update(p,fx,dt,ground,worldTime,enabled,viewYaw=p?.yaw||0,lookStrength=1,moveSpeed=16){
+  const valid=p?.id&&!p.dead&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
+  if(!enabled||!valid){this.reset();return ZERO}
+  dt=clamp(Number.isFinite(dt)?dt:0,0,.1);
+  const vx=p.vx||0,vz=p.vz||0,v=Math.hypot(vx,vz);
+  const grounded=!p.fly&&!p.grabbedBy&&p.y<=ground+.19&&Math.abs(p.vy||0)<1.6;
+  const snapshot={x:p.x,y:p.y,z:p.z,hp:p.hp,vy:p.vy||0,v,grounded,act:p.act,anim:p.anim||0,time:worldTime,yaw:viewYaw};
+  const key=e=>e.id??[e.t,e.type,e.x,e.y,e.z].join(':');
+  if(this.id!==p.id||!this.prev||worldTime<this.prev.time||Math.hypot(p.x-this.prev.x,p.y-this.prev.y,p.z-this.prev.z)>18){
+   this.reset();this.id=p.id;this.prev=snapshot;
+   for(const e of fx||[])this.seen.set(key(e),e.t);
+   return ZERO;
   }
+  const last=this.prev;let impulse=0;this.clock+=dt;
+  const ratio=clamp(v/Math.max(2,moveSpeed),0,1),moving=grounded&&!p.freeze&&!p.stun&&!p.pose&&!p.dash;
+  this.amp=smooth(this.amp,moving?ratio:0,dt,11);
+  // One left-right cycle is two footfalls, independent of rendering frame rate.
+  if(moving&&v>.12)this.phase=(this.phase+TAU*(.65+1.25*ratio)*dt) % TAU;
+  const lateral=clamp((vx*Math.cos(viewYaw)+vz*Math.sin(viewYaw))/Math.max(2,moveSpeed),-1,1);
+  const turn=Math.atan2(Math.sin(viewYaw-last.yaw),Math.cos(viewYaw-last.yaw));
+  this.lean=smooth(this.lean,clamp(-lateral*1.65-turn/Math.max(.012,dt)*.22,-2.7,2.7),dt,11);
+  const speedChange=worldTime>last.time?clamp((v-last.v)/Math.max(.02,worldTime-last.time),-30,30):0;
+  this.brake=smooth(this.brake,speedChange*.034,dt,8);
+  if(!last.grounded&&grounded&&last.vy<-1.3){this.landV-=clamp(-last.vy*.32,.55,3.2);impulse=Math.max(impulse,clamp(-last.vy*.035,.08,.65))}
+  // Damped spring: a single soft downward dip and rebound after landing.
+  for(let remaining=dt;remaining>0;){let t=Math.min(remaining,1/120);this.landV+=(-105*this.land-18*this.landV)*t;this.land=clamp(this.land+this.landV*t,-.19,.12);remaining-=t}
+  if(last.hp>p.hp){impulse=Math.max(impulse,clamp(.20+(last.hp-p.hp)*.026,.20,1));if(p.hitDir)this.side=clamp(p.hitDir.x*Math.cos(viewYaw)+p.hitDir.z*Math.sin(viewYaw),-1,1)}
+  if(p.anim>.03&&(p.act!==last.act||p.anim>last.anim+.075))impulse=Math.max(impulse,attackKick[p.act]||.045);
+  for(const e of fx||[]){
+   if(!Number.isFinite(e.t)||e.t<worldTime-1.25)continue;
+   const k=key(e);if(this.seen.has(k))continue;this.seen.set(k,e.t);
+   const strength=blastStrength(e,p);if(strength<=0)continue;
+   const d=Math.hypot(p.x-e.x,p.y-(e.y||0),p.z-e.z);
+   if(strength>impulse&&d>.5)this.side=clamp(((p.x-e.x)*Math.cos(viewYaw)+(p.z-e.z)*Math.sin(viewYaw))/d,-1,1)*strength;
+   impulse=Math.max(impulse,strength)
+  }
+  for(const [k,t] of this.seen)if(t<worldTime-2)this.seen.delete(k);
+  this.trauma=Math.min(1,this.trauma*Math.exp(-dt*5.8)+impulse);this.side*=Math.exp(-dt*6.5);
+  this.fov=smooth(this.fov,p.dash?10:!p.stun&&!p.freeze?ratio*5.5:0,dt,8);
+  const j=this.trauma**1.5,t=this.clock,a=this.amp,f=this.phase,k=clamp(lookStrength,0,1.5);
+  this.prev=snapshot;
+  return {
+   x:k*(Math.sin(f)*a*.035+this.side*.05+Math.sin(t*47)*j*.043),
+   y:k*(-Math.cos(2*f)*a*.036+this.land+(Math.cos(t*41)+.3*Math.cos(t*73))*j*.055),
+   pitch:k*(Math.sin(2*f)*a*.48+this.brake+this.land*6+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.5)*deg,
+   yaw:k*(Math.sin(f)*a*.28+Math.cos(t*35)*j*2.6)*deg,
+   roll:k*(Math.sin(f)*a*.85+this.lean+this.side*2.7+(Math.sin(t*44)+.3*Math.cos(t*83))*j*2.8)*deg,
+   fov:k*this.fov,walk:Math.sin(f)*a
+  }
+ }
 }

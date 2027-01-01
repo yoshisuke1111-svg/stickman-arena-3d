@@ -97,7 +97,7 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       const base=arm.getWorldPosition(V()),sign=Math.sign(body.worldToLocal(base.clone()).x)||fallbackSign,len=base.distanceTo(fore.getWorldPosition(V()))+fore.getWorldPosition(V()).distanceTo(hand.getWorldPosition(V()));
       // Actual elbow pole is below and outside the shoulder, not a fake straight limb.
       let x=sign*.07,y=-.87,z=-sign*walk*.6+.16;
-      if(fp){x=sign*.25;y=-.04+sign*walk*.15;z=.79-sign*walk*.17}
+      if(fp){x=sign*.27;y=-.19+sign*walk*.24;z=.74-sign*walk*.24}
       if(q.dash){x=sign*.13;y=fp?-.39:-.70;z=fp?.32:-.32}
       if(q.air&&!q.fly&&!active&&!q.dash){x=sign*.23;y=fp?-.08:-.42;z=(fp?.73:.48)+(q.vy>0?.12:0)}
       if(q.guard||q.holding||q.heldRubble){x=-sign*.08;y=fp?.07:-.22;z=.69}
