@@ -1,4 +1,4 @@
-import {abilities} from './abilities.mjs'
+import {abilities,POWER_CAPACITY} from './abilities.mjs'
 import {createSFX} from './sfx.js'
 import {MAX_MODEL,inspectModel} from './model-format.mjs'
 import {setModelFetcher,parseModel,dropModel,presetNames,preloadPreset} from './imported-avatar.js'
@@ -99,7 +99,7 @@ for(let b of document.querySelectorAll('[data-pose]'))b.onclick=()=>{pose=b.data
 for(let v of document.querySelectorAll('[data-vol]'))v.oninput=()=>volumes[v.dataset.vol]=+v.value
 on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.());on('exit',()=>{if(confirm('退出しますか？')){leaving=true;sessionStorage.removeItem('winter.resume');if(online&&socket?.readyState===1)socket.send(JSON.stringify({leave:true}));setTimeout(()=>location.reload(),160)}});let change=document.createElement('button');change.textContent='着替える';change.onclick=customize;$('body').append(change);let auto=document.createElement('div');auto.innerHTML='<label>ロックオン<select id="lock"><option value="">なし</option>'+Object.values(s.players).filter(p=>p.id!==id).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.look.name)+'</option>').join('')+'</select></label><label>自動追尾<input id="af" type="checkbox"></label><label>自動で向く<input id="aa" type="checkbox"></label><label>自動防御<input id="ag" type="checkbox"></label><label>自動反撃<input id="ac" type="checkbox"></label><label>連続攻撃<input id="co" type="checkbox"></label><label>一人称視点<input id="fp" type="checkbox"></label><label>画面の揺れ<input id="shake" type="checkbox"></label><label>効果音<input id="sfx" type="checkbox"></label><label>カメラ距離<input type="range" id="cd" min="3" max="12" step=".5"></label>'; $('body').append(auto);$('lock').value=target;$('lock').onchange=e=>target=e.target.value;for(let [k,v] of [['af',autoFollow],['aa',autoAim],['ag',autoGuard]])$(k).checked=v;$('af').onchange=e=>autoFollow=e.target.checked;$('aa').onchange=e=>autoAim=e.target.checked;$('ag').onchange=e=>autoGuard=e.target.checked;$('ac').checked=autoCounter;$('co').checked=autoCombo;$('fp').checked=firstPerson;$('shake').checked=shakeEnabled;$('sfx').checked=sfx.enabled;$('sfx').onchange=e=>sfx.setEnabled(e.target.checked);$('shake').onchange=e=>{shakeEnabled=e.target.checked;localStorage.setItem('winter.cameraShake',shakeEnabled?'on':'off')};$('cd').value=cameraDistance;$('ac').onchange=e=>autoCounter=e.target.checked;$('co').onchange=e=>autoCombo=e.target.checked;$('fp').onchange=e=>{firstPerson=e.target.checked;localStorage.setItem('winter.view',firstPerson?'first':'third')};$('cd').oninput=e=>cameraDistance=+e.target.value})
 const labels={gravity:'重力',force:'吹っ飛び倍率',speed:'移動速度',uses:'キューブ使用回数',delay:'再出現までの秒数',respawn:'復活までの秒数',range:'声が届く距離',night:'夜（0か1）',snow:'降雪（0か1）',pvp:'対人戦（0か1）',destruction:'破壊（0か1）',damage:'ダメージ倍率',capacity:'能力の最大種類数'}
-const limits=[[2,100],[.1,3],[2,28],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1],[0,1],[0,1],[0,3],[1,25]]
+const limits=[[2,100],[.1,3],[2,28],[1,99],[1,600],[1,60],[2,500],[0,1],[0,1],[0,1],[0,1],[0,3],[1,POWER_CAPACITY]]
 function valid(r){if(!r||Object.keys(r).length!==Object.keys(labels).length)throw Error();Object.keys(labels).forEach((k,i)=>{let v=r[k];if(!Number.isFinite(v)||v<limits[i][0]||v>limits[i][1]||i>=3&&k!=='damage'&&!Number.isInteger(v))throw Error()});return r}
 function apply(r){valid(r);if(online)admin({rules:r});let h=JSON.parse(localStorage.getItem('winter.hist')||'[]');h.unshift(s.rules);localStorage.setItem('winter.hist',JSON.stringify(h.slice(0,10)));s.rules=r;localStorage.setItem('winter.rules',JSON.stringify(r))}
 try{s.rules=valid({...s.rules,...JSON.parse(localStorage.getItem('winter.rules'))})}catch{}
@@ -114,16 +114,16 @@ $('map').onclick=e=>{let r=$('map').getBoundingClientRect();targetX=Math.round(o
 setInterval(()=>{if(!started)return;let u=input();if(online){if(socket?.readyState===1&&socket.bufferedAmount<16000)socket.send(JSON.stringify({u}));}else if(host){inputs[id]=u;tick(s,inputs,1/30);if(++seq%2===0)for(let c of links.values())if(c.open&&c.bufferSize<3)c.send(s)}else if(server?.open&&server.bufferSize<3)server.send({u})
 if(weapons.includes(held)||keys.KeyR)hit(held||$('weaponSelect').value);else if(mode===1&&(held||keys.KeyJ))hit(held||'殴る')
 if(++seq%10===0&&panel.open)map()},1000/30)
-let last=0,bag='',lastLoot='',receivedAt=performance.now(),titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;titleWorld.openWorld=true;
+let last=0,bag='',lastLoot='',hudAt=0,receivedAt=performance.now(),titleWorld=initial(),titleFailed=false;titleWorld.rules.snow=1;titleWorld.openWorld=true;
 function frame(t){let dt=Math.min(.1,(t-last)/1000);last=t
 if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,'title',0,0,null,dt,false,5.1,true)}catch(e){titleFailed=true;$('start').disabled=true;$('start').textContent='3D表示に対応していません';console.error('Title render:',e)}}
 if(started&&s.players[id]?.dash){const d=s.players[id].dash;yaw=Math.atan2(d.x,-d.z);pitch=clamp(-Math.atan2(d.y,Math.hypot(d.x,d.z)),-1.22,1.22)}
 if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled)}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
-let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?'突進 '+wait.toFixed(1):'突進'
+if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?'突進 '+wait.toFixed(1):'突進'
 $('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/100'
 $('hp').value=p.hp;$('grab').textContent=p.holding||p.heldRubble?'投げる':'掴む';$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
-if(k!==bag){bag=k;updatePowerButtons(p)}
+}if(k!==bag){bag=k;updatePowerButtons(p)}
 if(castUI){let t=abilities[castUI.power].charge,f=t?Math.min(1,(performance.now()-castUI.at)/(t*1000)):0;castUI.button.style.setProperty('--charge',Math.round(f*100)+'%');$('aim').classList.toggle('charged',f>=1)}else $('aim').classList.remove('charged');
 try{sfx.update(s,p,yaw,dt)}catch(e){console.warn("audio update",e)}
 if(p.lastLoot){let token=p.lastLoot.power+'|'+p.lastLoot.at;if(token!==lastLoot){lastLoot=token;msg(p.lastLoot.power+' を取得')}}}

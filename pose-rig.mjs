@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {abilities} from './abilities.mjs';
 const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 // Rotate a joint by matching its actual world-space child direction. This is
@@ -40,9 +41,14 @@ function orientHand(m,body,side,sign,hand,open,aimPitch,fp){
  // Loose combat fist: thumbs up, hands directed forwards; open-palm casts
  // rotate the wrist up. Match the actual hand axes rather than local Euler guesses.
  if(fp||open<.55){
-  let fy=open>.62?.70:.14,fz=open>.62?.69:.98;
-  const c=Math.cos(aimPitch),sn=Math.sin(aimPitch),desired=dir(sign*.04,fy*c-fz*sn,fy*sn+fz*c).normalize();
-  let up=open>.62?dir(-sign,0,0):dir(0,1,0);up.addScaledVector(desired,-up.dot(desired)).normalize();
+  const fore=b[side+'LowerArm']?.bone,along=fore?wrist.clone().sub(fore.getWorldPosition(V())).normalize():dir(0,0,1);
+  let desired=along.clone();
+  if(open>.62){let upright=dir(sign*.10,.92,.35).normalize();desired.lerp(upright,.68).normalize()}
+  else desired.lerp(dir(0,.12,1),.18).normalize();
+  // Keep wrist extension bounded relative to the forearm. A relaxed fist is
+  // aligned with the forearm; an open casting hand tilts up, not backwards.
+  let angle=along.angleTo(desired);if(angle>1.0)desired.lerp(along,1-1/angle).normalize();
+  let up=open>.62?dir(-sign*.92,.32,0):dir(0,1,0);up.addScaledVector(desired,-up.dot(desired)).normalize();
   if(up.lengthSq()>.1){
    const cross=desired.clone().cross(up).normalize();
    const cur=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(lateral,normal,fwd)),dst=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(up,cross,desired));
@@ -52,16 +58,32 @@ function orientHand(m,body,side,sign,hand,open,aimPitch,fp){
    lateral.copy(index.getWorldPosition(V()).sub(little.getWorldPosition(V())));lateral.addScaledVector(fwd,-lateral.dot(fwd)).normalize();normal.copy(fwd).cross(lateral).normalize();
   }
  }
- const curl=(1-open)*1.28,palm=normal.multiplyScalar(sign);
+ const curl=(1-open)*1.40;
+ // VRM0 models orient the two hand bases differently. Infer the palm-facing
+ // side from the thumb's real offset instead of mirroring an arbitrary axis.
+ const thumbMid=b[side+'ThumbIntermediate']?.bone||b[side+'ThumbProximal']?.bone;
+ const thumbSide=thumbMid?Math.sign(thumbMid.getWorldPosition(V()).sub(wrist).dot(normal))||-sign:-sign;
+ const palm=normal.clone().multiplyScalar(thumbSide);
  for(let finger of ['Index','Middle','Ring','Little']){
   const a=b[side+finger+'Proximal']?.bone,c=b[side+finger+'Intermediate']?.bone,d=b[side+finger+'Distal']?.bone;if(!a||!c||!d)continue;
-  let pa=a.getWorldPosition(V()),vc=c.getWorldPosition(V()).sub(pa).normalize(),target=vc.multiplyScalar(Math.cos(curl)).addScaledVector(palm,Math.sin(curl));
-  aimJoint(a,c,pa.clone().add(target));
-  let pc=c.getWorldPosition(V()),vd=d.getWorldPosition(V()).sub(pc).normalize(),next=vd.multiplyScalar(Math.cos(curl*.72)).addScaledVector(palm,Math.sin(curl*.72));
-  aimJoint(c,d,pc.add(next));
+  let pa=a.getWorldPosition(V()),vc=c.getWorldPosition(V()).sub(pa).normalize(),axis=vc.clone().cross(palm).normalize();
+  if(axis.lengthSq()<.01)continue;
+  // Rotate successive segments around the same hinge axis, accumulating
+  // the bend so intermediate/distal segments actually fold into the palm.
+  aimJoint(a,c,pa.clone().add(vc.applyAxisAngle(axis,curl)));
+  let pc=c.getWorldPosition(V()),vd=d.getWorldPosition(V()).sub(pc).normalize();
+  aimJoint(c,d,pc.add(vd.applyAxisAngle(axis,curl*.82)));
+  if(curl>.1){let local=axis.clone().applyQuaternion(d.getWorldQuaternion(new T.Quaternion()).invert());d.quaternion.multiply(new T.Quaternion().setFromAxisAngle(local,curl*.55));d.updateWorldMatrix(true,true)}
  }
+ const ta=b[side+'ThumbMetacarpal']?.bone||b[side+'ThumbProximal']?.bone,tb=b[side+'ThumbMetacarpal']?b[side+'ThumbProximal']?.bone:b[side+'ThumbIntermediate']?.bone,tc=b[side+'ThumbDistal']?.bone;
+ if(open<.72&&ta&&tb&&tc){let a=ta.getWorldPosition(V()),c=tc.getWorldPosition(V()),len=a.distanceTo(tb.getWorldPosition(V()))+tb.getWorldPosition(V()).distanceTo(c);
+  let wrap=index.getWorldPosition(V()).addScaledVector(palm,len*.28).addScaledVector(lateral,-len*.10);
+  let target=c.clone().lerp(wrap,Math.min(.95,(1-open)*1.15));
+  bendLimb(ta,tb,tc,target,a.clone().addScaledVector(lateral,len*.7).addScaledVector(palm,len*.5));
+ }
+
 }
-const powers=new Set(['衝撃波','引力','斥力','合成弾','念動力','障壁','重力波','時間停止','直線光線','追尾弾','円環弾幕','扇状弾幕','螺旋弾幕','星弾','星雨','氷結','時空斬撃','転位','浮遊結界','稲妻','修復','回復']);
+const powers=new Set(Object.keys(abilities));
 const guns=new Set(['拳銃','連射銃','散弾銃']);
 export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
   const b=m.bones;if(!fp&&b.spine){let lean=q.stun?-.20:q.air?-.10:Math.min(.16,(q.move||0)*.012);b.spine.bone.quaternion.copy(b.spine.rest).multiply(new T.Quaternion().setFromEuler(new T.Euler(lean,0,-(q.motionLean||0))))}for(const [name,o] of Object.entries(b))if(/Hand$|(?:Thumb|Index|Middle|Ring|Little)(?:Proximal|Intermediate|Distal|Metacarpal)$/.test(name))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,true);const rootQ=body.getWorldQuaternion(new T.Quaternion());
@@ -74,20 +96,23 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       const base=arm.getWorldPosition(V()),sign=Math.sign(body.worldToLocal(base.clone()).x)||fallbackSign,len=base.distanceTo(fore.getWorldPosition(V()))+fore.getWorldPosition(V()).distanceTo(hand.getWorldPosition(V()));
       // Actual elbow pole is below and outside the shoulder, not a fake straight limb.
       let x=sign*.07,y=-.87,z=-sign*walk*.6+.16;
-      if(fp){x=sign*.23;y=-.29+sign*walk*.13;z=.60-sign*walk*.22}
-      if(q.dash){x=sign*.15;y=-.65;z=-.28}
-      if(q.air&&!q.fly&&!active&&!q.dash){x=sign*.29;y=-.36;z=.45+(q.vy>0?.16:0)}
+      if(fp){x=sign*.25;y=-.04+sign*walk*.15;z=.79-sign*walk*.17}
+      if(q.dash){x=sign*.13;y=fp?-.39:-.70;z=fp?.32:-.32}
+      if(q.air&&!q.fly&&!active&&!q.dash){x=sign*.23;y=fp?-.08:-.42;z=(fp?.73:.48)+(q.vy>0?.12:0)}
       if(q.guard||q.holding||q.heldRubble){x=-sign*.08;y=fp?.07:-.22;z=.69}
-      if(punch){const attacking=(q.combo||1)%2?side==='right':side==='left';if(attacking||q.act==='超強打'||q.act==='投げ'){x=-sign*(.02+.13*hit);y=-.09+.23*hit;z=.58+.39*hit}else{x=sign*.14;y=fp?-.06:-.31;z=.65}}
-      if(ability){const both=['合成弾','衝撃波','円環弾幕','障壁','重力波','時空斬撃'].includes(q.act);if(both||side==='right'){x=sign*(.13-.13*hit);y=-.14+.36*hit;z=.65+.29*hit}else if(fp){x=sign*.17;y=-.08;z=.62}}
-      if(casting){const t=q.castProgress||0;x=sign*(.22+.09*t);y=-.15+.30*t;z=.48+.20*t}
+      if(punch){const attacking=(q.combo||1)%2?side==='right':side==='left';if(attacking||q.act==='超強打'||q.act==='投げ'){x=-sign*(.02+.10*hit);y=-.18+.20*hit;z=.45+.53*hit}else{x=sign*.19;y=fp?-.05:-.31;z=fp?.70:.57}}
+      if(ability){const both=['合成弾','衝撃波','円環弾幕','障壁','重力波','時空斬撃','圧縮弾','地裂波','旋風','隕石'].includes(q.act);if(both||side==='right'){x=sign*(.13-.13*hit);y=-.14+.36*hit;z=.65+.29*hit}else if(fp){x=sign*.17;y=-.08;z=.62}}
+      if(casting){const t=q.castProgress||0;x=sign*(.22+.05*t);y=(fp?-.09:-.24)+.24*t;z=(fp?.70:.48)+.16*t}
       if(shoot){x=side==='right'?-.25:.38;y=-.14+(side==='right'?.13*hit:0);z=side==='right'?.90-.16*hit:.66}
       if(q.pose==='手を振る'&&side==='right'){x=.56;y=.53;z=.36+Math.sin((q.anim||0)*12)*.14}
       if(q.stun){const t=Math.min(1,q.stun*1.8);x=sign*(.34+.16*t);y=-.60+.25*t;z=.14+Math.min(.6,Math.hypot(q.vx||0,q.vz||0)*.012);if(q.air)y+=.18}
       if(fp){const c=Math.cos(aimPitch),s=Math.sin(aimPitch),yy=y*c-z*s;z=y*s+z*c;y=yy}
-      const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.68,-.63,-.10),len);
+      // Blend pose transitions in shoulder space, preserving the two bone lengths.
+      // Faster blends for punch/recoil; softer blends for running and jumping.
+      if(q.poseDt){m.armGoals??={};let prev=m.armGoals[side],goal=V(x,y,z);if(!prev)m.armGoals[side]=prev=goal.clone();else prev.lerp(goal,1-Math.exp(-q.poseDt*(active?29:17)));x=prev.x;y=prev.y;z=prev.z}
+      const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.56,-.84,-.14),len);
       bendLimb(arm,fore,hand,goal,pole);
-      if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,(ability||casting)?.90:shoot?.28:punch?.05:q.guard?.12:q.heldRubble?.65:.18,fp?aimPitch:0,fp);
+      if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,(ability||casting)?.90:shoot?.24:punch?.02:q.guard?.07:q.heldRubble?.65:.10,fp?aimPitch:0,fp);
     }
     // Knee IK uses forward-facing knee and a planted/swinging foot target.
     const thigh=b[side+'UpperLeg']?.bone,shin=b[side+'LowerLeg']?.bone,foot=b[side+'Foot']?.bone;
