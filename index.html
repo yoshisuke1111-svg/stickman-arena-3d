@@ -93,29 +93,41 @@ body{background:#18232b;color:#f3f3ed;font-family:system-ui,sans-serif}
 #hp::-webkit-progress-value{background:#7ff2cb}
 #aim.charged{box-shadow:none}
 
-/* Flat two-column action pad and paged direct ability keys. */
+/* Compact thumb controls anchored to the edge of the rotated game stage. */
 #gameStage,#gameStage button,#gameStage select,#hud,#view{touch-action:none;-webkit-user-select:none;-webkit-touch-callout:none}
 body{overscroll-behavior:none}
-#gameStage #actions{grid-template-columns:repeat(2,minmax(49px,1fr));gap:5px}
-#gameStage #actions button{width:clamp(49px,8.2vw,65px);height:clamp(43px,13vh,62px);font-size:12px;padding:4px 5px}
-#gameStage #skills{right:calc(var(--edge) + 145px);left:calc(var(--edge) + 111px);max-width:none;align-items:flex-end;gap:6px}
-#gameStage #lootSkills{grid-template-columns:repeat(var(--power-visible-cols,3),minmax(0,1fr));grid-auto-flow:row;grid-auto-columns:auto;gap:5px;max-width:100%;width:auto}
-#gameStage #lootSkills .powerKey{width:clamp(61px,10vw,94px);min-width:0;height:clamp(57px,19vh,79px);border-radius:12px}
-#gameStage #lootSkills .powerName{font-size:12px;white-space:normal;word-break:break-all;line-height:1.2}
-#gameStage #powerPages{display:flex;align-items:center;gap:5px;pointer-events:auto;font-size:11px}
-#gameStage #powerPages button{min-width:43px;min-height:30px;padding:3px 8px}
-#gameStage #powerPages span{min-width:42px;text-align:center;font-variant-numeric:tabular-nums}
-@media(orientation:portrait){
- #gameStage #actions button{width:clamp(49px,8.2dvh,65px);height:clamp(43px,13vw,62px)}
- #gameStage #lootSkills .powerKey{width:clamp(61px,10dvh,94px);height:clamp(57px,19vw,79px)}
+#gameStage #actions{grid-template-columns:repeat(2,47px);gap:4px;right:var(--edge);bottom:var(--edge)}
+#gameStage #actions button{width:47px;min-width:47px;height:42px;font-size:11px;padding:3px 2px;border-radius:10px}
+#gameStage #actions #run[data-cooling="1"]{border-color:#ffffff35;color:#b8c6cf}
+#gameStage #skills{right:calc(var(--edge) + 107px);left:auto;bottom:var(--edge);width:max-content;max-width:calc(100% - 220px);flex-direction:column;align-items:flex-end;gap:4px}
+#gameStage #lootSkills{display:grid;grid-template-columns:repeat(var(--power-visible-cols,3),52px);grid-auto-flow:row;grid-auto-columns:52px;gap:4px;max-width:100%;width:auto;order:0}
+#gameStage #lootSkills:empty{display:none}
+#gameStage #lootSkills .powerKey{width:52px;min-width:0;height:42px;border-radius:8px;padding:2px;gap:1px;border:1px solid var(--ability-color)}
+#gameStage #lootSkills .powerName{font-size:10px;font-weight:650;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.03}
+#gameStage #lootSkills .powerCount{font-size:11px;font-weight:700;line-height:1}
+#gameStage #powerPages{display:flex;align-items:center;gap:4px;pointer-events:auto;font-size:10px;order:1}
+#gameStage #powerPages button{width:34px;min-width:34px;min-height:24px;height:24px;padding:0;line-height:20px;font-size:16px}
+#gameStage #powerPages span{min-width:32px;text-align:center;font-variant-numeric:tabular-nums}
+#gameStage #skills .equip{order:2;gap:3px;padding:2px}
+#gameStage #skills .equip select{min-width:66px;max-width:80px;width:72px;font-size:11px;padding:4px}
+#gameStage #skills .equip button{min-width:42px;width:42px;height:31px;font-size:11px;padding:3px}
+#gameStage #info{width:max-content;min-width:117px;max-width:164px;padding:6px 8px;gap:3px}
+#gameStage #status{font-size:11px;letter-spacing:0;white-space:nowrap}
+#gameStage #top button{font-size:11px;min-height:30px;padding:5px 8px}
+#gameStage #top{gap:4px}
+@media(orientation:landscape) and (max-height:320px){
+ #gameStage #actions{grid-template-columns:repeat(2,44px)}
+ #gameStage #actions button{width:44px;min-width:44px;height:38px}
+ #gameStage #lootSkills .powerKey{height:38px}
 }
-@media(orientation:landscape) and (max-height:360px){
- #gameStage #actions button{height:44px}
- #gameStage #lootSkills .powerKey{height:57px}
+@media(orientation:portrait) and (max-width:320px){
+ #gameStage #actions{grid-template-columns:repeat(2,44px)}
+ #gameStage #actions button{width:44px;min-width:44px;height:38px}
+ #gameStage #lootSkills .powerKey{height:38px}
 }
 </style>
 <script>if(location.hostname==="nenmatsu-2026.onrender.com")location.replace("https://nenmatsu-2026-online.onrender.com/")</script><div id="gameStage"><canvas id="view"></canvas>
 <section id="home"><h1>低予算UKB</h1><div id="menu"><button id="start" class="main">スタート</button><button id="customizeHome">キャラクター</button></div></section>
-<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="skills"><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div><div id="powerPages" hidden><button id="prevPower" aria-label="前の能力">‹</button><span id="powerPage"></span><button id="nextPower" aria-label="次の能力">›</button></div><div id="lootSkills"></div></div><div id="actions"><button id="run">高速</button><button id="guard">防御</button><button id="jump">跳ぶ</button><button id="grab">掴む</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
+<div id="hud" hidden><div id="info"><strong id="status"></strong><progress max="100" value="100" id="hp"></progress><small id="pos"></small></div><div id="top"><button id="invite">招待</button><button id="mic">マイク切</button><button id="voice">近距離</button><button id="chat">チャット</button><button id="settings">設定</button></div><div id="aim">＋</div><div id="stick"><div id="knob"></div></div><div id="skills"><div class="equip"><select id="weaponSelect" aria-label="武器"></select><button id="shoot">射撃</button></div><div id="powerPages" hidden><button id="prevPower" aria-label="前の能力">‹</button><span id="powerPage"></span><button id="nextPower" aria-label="次の能力">›</button></div><div id="lootSkills"></div></div><div id="actions"><button id="run" aria-label="突進">突進</button><button id="guard">防御</button><button id="jump">跳ぶ</button><button id="grab">掴む</button><button id="kick">蹴る</button><button id="punch">殴る</button></div></div>
 <div id="msg"></div></div><dialog id="panel"><button id="close">閉じる</button><h2 id="title"></h2><section id="body"></section><div id="err"></div></dialog>
 <script type=module src="main.js"></script></html>

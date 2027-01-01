@@ -25,9 +25,9 @@ export class CameraMotion {
     let impulse=0;
     this.clock+=dt;
     // Walk sway uses actual horizontal speed, only while feet are on the ground.
-    const locomotion=grounded&&!p.freeze&&!p.stun&&!p.pose?clamp(v/8.5,0,1):0;
+    const locomotion=grounded&&!p.freeze&&!p.stun&&!p.pose&&!p.dash?clamp(v/16,0,1):0;
     this.amp+=(locomotion-this.amp)*(1-Math.exp(-dt*13));
-    this.phase=(this.phase+Math.min(10,v)*dt*2.75)%(Math.PI*2);
+    this.phase=(this.phase+Math.min(16,v)*dt*1.8)%(Math.PI*2);
     if(!last.grounded&&grounded&&last.vy<-1.3)impulse=Math.max(impulse,clamp(-last.vy*.065,.14,.85));
     if(last.hp>p.hp){impulse=Math.max(impulse,clamp(.24+(last.hp-p.hp)*.025,.24,1));if(p.hitDir)this.side=clamp(p.hitDir.x*Math.cos(p.yaw||0)+p.hitDir.z*Math.sin(p.yaw||0),-1,1)}
     if(p.anim>.03&&(p.act!==last.act||p.anim>last.anim+.075))impulse=Math.max(impulse,attackKick[p.act]||.045);
@@ -44,11 +44,11 @@ export class CameraMotion {
     const j=this.trauma**1.35,t=this.clock,a=this.amp,f=this.phase;
     this.prev=snapshot;
     return {
-      x:Math.sin(f)*a*.036+this.side*.065+(Math.sin(t*47)+.35*Math.sin(t*81))*j*.046,
-      y:-Math.cos(2*f)*a*.046+(Math.cos(t*41)+.34*Math.cos(t*73))*j*.058,
-      pitch:(Math.sin(2*f)*a*.50+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.3)*deg,
-      yaw:(Math.sin(f)*a*.26+(Math.cos(t*35)+.34*Math.sin(t*89))*j*2.8)*deg,
-      roll:(Math.sin(f)*a*.8+this.side*3.2+(Math.sin(t*44)+.32*Math.cos(t*83))*j*2.6)*deg
+      x:Math.sin(f)*a*.022+this.side*.065+(Math.sin(t*47)+.35*Math.sin(t*81))*j*.046,
+      y:-Math.cos(2*f)*a*.027+(Math.cos(t*41)+.34*Math.cos(t*73))*j*.058,
+      pitch:(Math.sin(2*f)*a*.36+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.3)*deg,
+      yaw:(Math.sin(f)*a*.19+(Math.cos(t*35)+.34*Math.sin(t*89))*j*2.8)*deg,
+      roll:(Math.sin(f)*a*.56+this.side*3.2+(Math.sin(t*44)+.32*Math.cos(t*83))*j*2.6)*deg
     };
   }
 }

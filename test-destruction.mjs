@@ -19,7 +19,7 @@ assert(rubbleAt(target,0,1.15,-3)===body);attack(target,p,'合成弾');for(let i
 let w=state(),c=cube(0,0);p=player('p',{name:'QA'});spawn(p,c.x,c.z,w);w.players.p=p;tick(w,{p:{}},1/30);assert(w.taken[c.id]);let a=Object.keys(p.bag)[0];assert.equal(p.bag[a],w.rules.uses);attack(w,p,a);assert.equal(p.bag[a],w.rules.uses-1);console.log('PASS ability cube in online world and inventory consumption');
 w=state();p=player('p',{name:'QA'});spawn(p,0,0,w);w.players.p=p;for(let i=0;i<30;i++)tick(w,{p:{x:1}},1/30);assert(p.x>7);p.x=p.y=p.z=p.vx=p.vy=p.vz=0;let max=0;for(let i=0;i<60;i++){tick(w,{p:{jump:i<3}},1/30);max=Math.max(max,p.y)}assert(max>3.2);p.cool=10;p.freeze=3;tick(w,{p:{}},.033,2.5);assert.equal(p.cool,7.5);assert.equal(p.freeze,.5);console.log('PASS movement, 3.6m jump and wall-clock cooldowns');
 for(let a of powers){let w=state();let p=player('a',{name:'A'}),q=player('b',{name:'B'});spawn(p,0,0,w);spawn(q,0,-7,w);w.players={a:p,b:q};p.bag[a]=1;p.yaw=0;p.pitch=0;attack(w,p,a);for(let i=0;i<120;i++)tick(w,{a:{},b:{}},1/30);assert(Number.isFinite(p.x)&&Number.isFinite(q.hp));}
-console.log('PASS all 26 abilities simulation');
+console.log('PASS all collectible abilities simulation');
 // The capacity limit may delay collapse, but must never remove the top.
 w=state();for(let i=0;i<599;i++)w.debris.push({id:10000+i,x:4500,y:0,z:4500,size:.5,sx:.5,sy:.5,sz:.5,rx:0,rz:0,sleep:1,vx:0,vy:0,vz:0});destroyBase(w,b);for(let i=0;i<6;i++)tick(w,{},1/30);assert.equal(w.collapsed[b.id],undefined);assert(w.collapseQueue.length===1);console.log('PASS upper structure stays intact if allocation fails');
 

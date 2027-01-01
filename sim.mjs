@@ -2,7 +2,7 @@ import {abilities,cubeReward,chargeFactor} from './abilities.mjs'
 import {area as polygonArea,rectangle,subtract,contour,frame,materialAt,remainingRatio} from './fracture.mjs'
 import {stepRubble,rebuildRubbleIndex,rubbleAt,rubbleFloor,rotateBody,rubbleMass,extents,pointInBody} from './rubble.mjs'
 export const GRID=8;
-export const powers=['衝撃波','引力','突進','瞬間移動','飛行','障壁','超強打','時間停止','重力波','回復','斥力','合成弾','念動力','修復','星弾','扇状弾幕','螺旋弾幕','直線光線','追尾弾','円環弾幕','星雨','氷結','時空斬撃','転位','浮遊結界','稲妻']
+export const powers=['衝撃波','引力','瞬間移動','飛行','障壁','超強打','時間停止','重力波','回復','斥力','合成弾','念動力','修復','星弾','扇状弾幕','螺旋弾幕','直線光線','追尾弾','円環弾幕','星雨','氷結','時空斬撃','転位','浮遊結界','稲妻']
 export const weapons=['拳銃','連射銃','散弾銃']
 export const clamp=(n,a,b)=>Math.min(b,Math.max(a,n)),dist=(p,q)=>Math.hypot(p.x-q.x,p.z-q.z,p.y-q.y)
 export function hash(i,j,k=0){let a=Math.sin(i*789.21+j*91.757+k*2.133)*43758.54;return a-Math.floor(a)}
@@ -55,9 +55,9 @@ let f=Math.min(s.collapsed?.[b.id]??Math.ceil(b.h/3),Math.max(0,Math.floor((y-b.
 let step=b.w*2/GRID,ix=clamp(Math.floor((x-b.x+b.w)/step),0,GRID-1),iz=clamp(Math.floor((z-b.z+b.w)/step),0,GRID-1);
 for(let k=f;k>0;k--){if(!brokenPiece(s,b,ix,iz,k-1)){let key=b.id+':slab,'+ix+','+iz+','+(k-1);if(!s.cuts?.[key]||materialAt(s,piece(b,x,z,b.base+(k-1)*3+.5),x,b.base+k*3,z))return b.base+k*3}}
 return base}
-export function spawn(p,x=Math.floor(Math.random()*39-19)*48,z=Math.floor(Math.random()*39-19)*48,s=null){Object.assign(p,{x,z,y:terrain(x,z,s),vx:0,vy:0,vz:0,stun:0,freeze:0,fly:0,dead:0,hp:100,shield:0,impact:0,grabbedBy:'',holding:'',heldRubble:null,holdUntil:0,recoverUntil:0,combo:0,anim:0,healAt:0,skillTimers:{},cast:null,castPower:'',castStart:0,air:false})}
+export function spawn(p,x=Math.floor(Math.random()*39-19)*48,z=Math.floor(Math.random()*39-19)*48,s=null){Object.assign(p,{x,z,y:terrain(x,z,s),vx:0,vy:0,vz:0,stun:0,freeze:0,fly:0,dead:0,hp:100,shield:0,impact:0,grabbedBy:'',holding:'',heldRubble:null,holdUntil:0,recoverUntil:0,dash:null,dashReady:0,combo:0,anim:0,healAt:0,skillTimers:{},cast:null,castPower:'',castStart:0,air:false})}
 export function player(id,look){let p={id,look,yaw:0,bag:{},weapon:'拳銃',act:'',cool:0,move:0};spawn(p);return p}
-export function initial(){return {players:{},broken:{},cuts:{},damage:{},collapsed:{},craters:{},mounds:{},taken:{},cubeCycles:{},stops:[],time:0,fx:[],debris:[],shots:[],fields:[],beams:[],volleys:[],nextObject:1,revision:0,chat:[],collapseQueue:[],storms:[],rules:{gravity:9.81,force:1,speed:8.5,uses:5,delay:30,respawn:3,range:50,night:0,snow:0,pvp:1,destruction:1,damage:1,capacity:26}}}
+export function initial(){return {players:{},broken:{},cuts:{},damage:{},collapsed:{},craters:{},mounds:{},taken:{},cubeCycles:{},stops:[],time:0,fx:[],debris:[],shots:[],fields:[],beams:[],volleys:[],nextObject:1,revision:0,chat:[],collapseQueue:[],storms:[],rules:{gravity:9.81,force:1,speed:16,uses:5,delay:30,respawn:3,range:50,night:0,snow:0,pvp:1,destruction:1,damage:1,capacity:25}}}
 // Persist physical debris. Sleeping fragments are NOT erased to make room for routine hits.
 const MAX_RUBBLE=520,MAX_ACTIVE=170;
 const activeRubble=s=>s.debris.reduce((n,d)=>n+(!d.sleep&&!d.removed),0);
@@ -285,13 +285,13 @@ function heldRubbleStep(s){
 }
 function effect(s,p,type){s.fx.push({id:s.nextObject++,x:p.x,y:p.y||0,z:p.z,t:s.time,type,yaw:p.yaw||0,actor:p.id||null,size:p.size||0,energy:p.energy||0});if(s.fx.length>48)s.fx.shift()}
 export function visible(s,p,q,d){for(let k=.35;k<d;k+=1){let f=k/d,b=block(s,p.x+(q.x-p.x)*f,p.z+(q.z-p.z)*f,p.y+(q.y-p.y)*f+.8);if(b||treeAt(s,p.x+(q.x-p.x)*f,p.z+(q.z-p.z)*f,p.y+(q.y-p.y)*f+.8)||walkTerrain(p.x+(q.x-p.x)*f,p.z+(q.z-p.z)*f,s,p.y+(q.y-p.y)*f)>p.y+(q.y-p.y)*f+.8||rubbleAt(s,p.x+(q.x-p.x)*f,p.y+(q.y-p.y)*f+.8,p.z+(q.z-p.z)*f,.03,.7))return false}return true}
-const attackData={殴る:[1.65,18,7,12],蹴る:[2.15,32,14,16],投げ:[1.8,40,24,18],衝撃波:[30,24,5,22],引力:[30,-28,6,8],斥力:[90,32,7,25],合成弾:[240,50,10,55],念動力:[25,14,4,20],超強打:[4,35,8,45],重力波:[35,8,12,22],時間停止:[30,0,0,0],突進:[12,20,4,23],星弾:[95,12,4,11],扇状弾幕:[75,9,3,7],螺旋弾幕:[95,10,4,8],直線光線:[180,26,12,32],拳銃:[120,3,1,15],連射銃:[130,2,1,8],散弾銃:[38,5,2,7],追尾弾:[75,6,2,12],円環弾幕:[60,5,2,8],星雨:[65,7,3,9],氷結:[28,0,0,8],時空斬撃:[45,18,4,32],転位:[75,0,0,0],浮遊結界:[18,0,0,0],稲妻:[85,13,2,30]}
+const attackData={殴る:[1.65,29,8,12],蹴る:[2.15,47,13,16],投げ:[1.8,57,24,18],衝撃波:[30,80,12,22],引力:[30,-28,6,8],斥力:[90,78,11,25],合成弾:[240,110,15,55],念動力:[25,14,4,20],超強打:[4,72,13,45],重力波:[35,30,19,22],時間停止:[30,0,0,0],突進:[12,20,4,23],星弾:[95,12,4,11],扇状弾幕:[75,9,3,7],螺旋弾幕:[95,10,4,8],直線光線:[180,26,12,32],拳銃:[120,3,1,15],連射銃:[130,2,1,8],散弾銃:[38,5,2,7],追尾弾:[75,6,2,12],円環弾幕:[60,5,2,8],星雨:[65,7,3,9],氷結:[28,0,0,8],時空斬撃:[45,18,4,32],転位:[75,0,0,0],浮遊結界:[18,0,0,0],稲妻:[85,13,2,30]}
 function release(s,p,q){if(q)q.grabbedBy='';p.holding='';p.holdUntil=0}
 function shove(s,p,q,v,up,damage,dx,dz){if(!q||q.dead||q.shield>0||!s.rules.pvp)return;q.healAt=s.time+9;if(p?.id)q.lastAttacker=p.id
 let d=Math.hypot(dx,dz)||1,front=q.guard&&(-dx/d*Math.sin(q.yaw)+dz/d*Math.cos(q.yaw))>.35,guardFactor=front?clamp(.25+Math.abs(v)/100,.32,.78):1,f=guardFactor*s.rules.force*((p?.move||0)>18?1.25:1)
 if(q.grabbedBy){let h=s.players[q.grabbedBy];if(h)release(s,h,q);else q.grabbedBy=''}
 if(q.holding)release(s,q,s.players[q.holding]);if(q.heldRubble)dropRubble(s,q)
-Object.assign(q,{vx:dx/d*clamp(v*f,-75,75),vz:dz/d*clamp(v*f,-75,75),vy:clamp(up*f,-35,35),stun:front?.15:Math.min(2.1,.34+Math.abs(v)*.005),impact:1,fly:0,hp:Math.max(0,q.hp-Math.round(damage*guardFactor*s.rules.damage))});q.hitDir={x:dx/d,z:dz/d,at:s.time};if(!front&&Math.abs(v)>22){q.recoverUntil=s.time+1.25;}effect(s,q,'命中')
+Object.assign(q,{vx:dx/d*clamp(v*f,-150,150),vz:dz/d*clamp(v*f,-150,150),vy:clamp(up*f,-35,35),stun:front?.15:Math.min(2.1,.34+Math.abs(v)*.005),impact:1,fly:0,dash:null,hp:Math.max(0,q.hp-Math.round(damage*guardFactor*s.rules.damage))});q.hitDir={x:dx/d,z:dz/d,at:s.time};if(!front&&Math.abs(v)>22){q.recoverUntil=s.time+1.25;}effect(s,q,'命中')
 }
 export function crater(s,x,z,r,depth){
  if(!s.rules.destruction||Object.keys(s.craters).length>6500)return;
@@ -362,25 +362,66 @@ s.beams.push({id:s.nextObject++,type,x:start.x,y:start.y,z:start.z,ex:x,ey:y,ez:
 }
 function area(s,p,x,y,z,range,v,up,damage,type){if(s.openWorld&&type!=='時間停止')for(let b of s.debris){let dx=b.x-x,dy=b.y-y,dz=b.z-z,d=Math.hypot(dx,dy,dz);if(d>=range||d<.1||b.frozen||b.heldBy)continue;let a=(1-d/range)*v*.18/Math.sqrt(Math.max(.45,b.size));b.sleep=0;b.vx+=dx/d*a;b.vz+=dz/d*a;b.vy+=Math.max(0,dy/d*a)+up*.08}
 if(['斥力','重力波','衝撃波','合成弾'].includes(type))for(let a of s.shots){if(a.owner===p.id||stopped(s,a))continue;let dx=a.x-x,dy=a.y-y,dz=a.z-z,d=Math.hypot(dx,dy,dz);if(d<range&&d>.2){let push=Math.abs(v)*.75*(1-d/range);a.vx+=dx/d*push;a.vy+=dy/d*push;a.vz+=dz/d*push}}
-for(let q of Object.values(s.players)){if(q===p||q.dead||q.shield>0)continue;let dx=q.x-x,dz=q.z-z,d=Math.hypot(dx,q.y-y,dz);if(d>range)continue;if(type==='時間停止'){if(s.rules.pvp)q.freeze=3;continue}let f=1-d/range*.6;shove(s,p,q,v*f,up*f,damage*f,dx,dz)}}
+for(let q of Object.values(s.players)){if(q===p||q.dead||q.shield>0)continue;let dx=q.x-x,dz=q.z-z,d=Math.hypot(dx,q.y-y,dz);if(d>range)continue;if(type==='時間停止'){if(s.rules.pvp)q.freeze=3;continue}let f=type==='衝撃波'?1-Math.max(0,d-8)/Math.max(1,range-8)*.38:1-d/range*.6;shove(s,p,q,v*f,up*f,damage*f,dx,dz)}}
 function aimPoint(s,p,max){let dx=Math.sin(p.yaw)*Math.cos(p.pitch||0),dz=-Math.cos(p.yaw)*Math.cos(p.pitch||0),dy=-Math.sin(p.pitch||0),x=p.x,z=p.z,y=p.y+1.4;
  for(let t=1;t<=max;t+=.75){x=clamp(p.x+dx*t,-4999,4999);z=clamp(p.z+dz*t,-4999,4999);y=p.y+1.4+dy*t;if(block(s,x,z,y)||y<terrain(x,z,s)+.65){x-=dx*.8;z-=dz*.8;y-=dy*.8;break}}
  return {x,y:Math.max(terrain(x,z,s)+.85,y),z}
 }
 function stopped(s,o,except=''){return (s.stops||[]).some(f=>f.until>s.time&&f.owner!==except&&Math.hypot(o.x-f.x,o.y-f.y,o.z-f.z)<f.r)}
 export function startCast(s,p,a){
- if(!p||!abilities[a]||!p.bag[a]||p.dead||p.freeze>0||p.stun>.08||p.grabbedBy||p.cool>.08)return false;
+ if(!p||!abilities[a]||!p.bag[a]||p.dash||p.dead||p.freeze>0||p.stun>.08||p.grabbedBy||p.cool>.08)return false;
  if(p.cast?.power!==a){p.cast={power:a,at:s.time};p.castPower=a;p.castStart=s.time}
  return true
 }
 export function cancelCast(p){if(p){p.cast=null;p.castPower='';p.castStart=0}}
-export function attack(s,p,a){
+export const DASH_DISTANCE=192,DASH_SPEED=100,DASH_COOLDOWN=3.5;
+function beginDash(s,p,preferred){
+ if(p.dead||p.hp<=0||p.freeze>0||p.stun>.08||p.grabbedBy||p.dash||s.time<(p.dashReady||0))return false;
+ const eligible=q=>q&&q!==p&&!q.dead&&q.hp>0&&dist(p,q)<=DASH_DISTANCE;
+ let q=s.rules.pvp&&eligible(s.players[preferred])?s.players[preferred]:null;
+ if(!q&&s.rules.pvp&&!p.bot)q=Object.values(s.players).filter(eligible).sort((a,b)=>dist(p,a)-dist(p,b))[0];
+ let x=q?q.x-p.x:Math.sin(p.yaw),z=q?q.z-p.z:-Math.cos(p.yaw),y=q?clamp(q.y-p.y,-Math.hypot(x,z)*.8,Math.hypot(x,z)*.8):p.air?-Math.sin(p.pitch||0):0;
+ if(Math.hypot(x,y,z)<.01){x=Math.sin(p.yaw);z=-Math.cos(p.yaw);y=0}
+ let n=Math.hypot(x,y,z)||1;cancelCast(p);if(p.heldRubble)dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);
+ p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE,target:q?.id||'',travel:0};p.dashReady=s.time+DASH_COOLDOWN;
+ p.yaw=Math.atan2(x,-z);p.pitch=-Math.atan2(y,Math.hypot(x,z));p.act='突進';p.anim=.38;p.impact=0;p.vx=p.dash.x*DASH_SPEED;p.vz=p.dash.z*DASH_SPEED;p.vy=p.dash.y*DASH_SPEED;effect(s,p,'突進');return true
+}
+function finishDash(p,hit=false){let d=p.dash;if(!d)return;p.dash=null;p.impact=0;p.vx=d.x*(hit?0:4);p.vz=d.z*(hit?0:4);p.vy=0;p.anim=.20;p.cool=Math.max(p.cool,.18)}
+function advanceDash(s,p,dt){
+ let d=p.dash;if(!d)return;
+ if(p.stun>.08||p.grabbedBy){finishDash(p,true);return}
+ let q=s.players[d.target];
+ // Face the selected opponent, and gently steer towards their new position.
+ if(q&&!q.dead&&q.hp>0&&s.rules.pvp){let x=q.x-p.x,z=q.z-p.z,h=Math.hypot(x,z),y=clamp(q.y-p.y,-h*.8,h*.8),n=Math.hypot(x,y,z);
+  if(n>.04){let f=1-Math.exp(-dt*6);d.x+=(x/n-d.x)*f;d.y+=(y/n-d.y)*f;d.z+=(z/n-d.z)*f;let k=Math.hypot(d.x,d.y,d.z)||1;d.x/=k;d.y/=k;d.z/=k}
+ }
+ const length=Math.min(d.remaining,DASH_SPEED*dt),steps=Math.max(1,Math.ceil(length/.32)),step=length/steps;
+ p.yaw=Math.atan2(d.x,-d.z);p.pitch=-Math.atan2(d.y,Math.hypot(d.x,d.z));p.vx=d.x*DASH_SPEED;p.vy=d.y*DASH_SPEED;p.vz=d.z*DASH_SPEED;p.move=Math.min(22,Math.hypot(p.vx,p.vz));p.anim=Math.max(p.anim,.22);
+ for(let i=0;i<steps;i++){
+  let x=clamp(p.x+d.x*step,-4999,4999),z=clamp(p.z+d.z*step,-4999,4999),y=clamp(p.y+d.y*step,-500,5000),ground=walkTerrain(x,z,s,p.y);
+  if(ground>p.y+.6&&ground>y+.15){finishDash(p,true);break}y=Math.max(y,ground);
+  for(let h of [.75,1.42,.15]){let hit=block(s,x,z,y+h);if(hit&&s.rules.destruction)damageWall(s,hit,150,{x,y:y+h,z})}
+  if(block(s,x,z,y+.75)||block(s,x,z,y+1.42)||block(s,x,z,y+.15)){finishDash(p,true);effect(s,p,'命中');break}
+  let tree=treeAt(s,x,z,y+.8);if(tree){if(s.rules.destruction)breakTree(s,tree,d.x*20,d.z*20);if(treeAt(s,x,z,y+.8)){finishDash(p,true);break}}
+  let b=rubbleAt(s,x,y+.75,z,.12,.4);
+  if(b){if(s.rules.destruction&&!b.frozen){damageRubble(s,b,75,{x:p.x,y:p.y+.75,z:p.z},15)}
+    if(!b.removed&&b.size>1.1){finishDash(p,true);break}}
+  let travel=Math.hypot(x-p.x,y-p.y,z-p.z);if(travel<1e-5){finishDash(p,true);break}
+  p.x=x;p.y=y;p.z=z;d.remaining=Math.max(0,d.remaining-step);d.travel+=travel;
+  if(s.rules.pvp){let enemy=Object.values(s.players).find(q=>q!==p&&!q.dead&&q.hp>0&&Math.hypot(q.x-x,q.z-z)<1.6&&Math.abs(q.y-y)<1.5);
+   if(enemy){shove(s,p,enemy,64,10,23,d.x,d.z);finishDash(p,true);effect(s,p,'命中');break}}
+  if(d.remaining<1e-5){finishDash(p);break}
+ }
+}
+export function attack(s,p,a,preferred){
  if(!p)return false;
+ if(a==='突進')return beginDash(s,p,preferred);
+ if(p.dash)return false;
  const power=abilities[a],charge=p.cast?.power===a?chargeFactor(a,s.time-p.cast.at):0;
  cancelCast(p);
  if(p.cool>0||p.dead||p.freeze>0||p.stun>.08||p.grabbedBy)return false;
  let special=powers.includes(a),[reach,v,up,damage]=attackData[a]||[0,0,0,0],gun=weapons.includes(a);
- if(gun){if(!s.openWorld||p.weapon!==a)return false;p.weaponUntil=s.time+3}
+ if(gun){if(p.bot||!s.openWorld||p.weapon!==a)return false;p.weaponUntil=s.time+3}
  else if(special){if(!p.bag[a])return false;if(--p.bag[a]<=0)delete p.bag[a]}
  else if(!reach)return false;
  let boost=special?1+charge*.45:1;reach*=special?1+charge*.20:1;v*=boost;up*=boost;damage*=boost;
@@ -403,16 +444,15 @@ if(a==='時間停止'){s.stops??=[];s.stops.push({id:s.nextObject++,owner:p.id,x
 if(a==='念動力'){let point=aimPoint(s,p,12+charge*20);area(s,p,point.x,point.y,point.z,8+charge*6,18*boost,8*boost,18*boost,a);if(s.rules.destruction)fractureVolume(s,point.x,point.y,point.z,2+charge*2,1.2*boost,10);effect(s,point,'念動力');return}
 if(['衝撃波','重力波'].includes(a)){area(s,p,p.x,p.y,p.z,reach,v,up,damage,a);if(a==='衝撃波'&&s.rules.destruction){fractureVolume(s,p.x,p.y+1,p.z,10+charge*5,3*boost,50);if(p.y-terrain(p.x,p.z,s)<2)crater(s,p.x,p.z,1,1.3)}return}
 if(a==='投げ'&&p.heldRubble){dropRubble(s,p,true);p.anim=.5;return}
-if(a==='投げ'&&p.holding){let q=s.players[p.holding];release(s,p,q);shove(s,p,q,55,28,18,dx,dz);p.anim=.5;return}
+if(a==='投げ'&&p.holding){let q=s.players[p.holding];release(s,p,q);shove(s,p,q,76,22,18,dx,dz);p.anim=.5;return}
 let targets=Object.values(s.players).filter(q=>{let d=dist(p,q);return q!==p&&!q.dead&&!q.grabbedBy&&!q.shield&&d<=reach&&((q.x-p.x)*dx+(q.z-p.z)*dz)>=d*.42&&(special||visible(s,p,q,d))}).sort((a,b)=>dist(p,a)-dist(p,b))
 if(a==='投げ'&&targets[0]&&s.rules.pvp&&!targets[0].guard){let q=targets[0];if(q.holding)release(s,q,s.players[q.holding]);if(q.heldRubble)dropRubble(s,q);p.holding=q.id;p.holdUntil=s.time+2.2;q.grabbedBy=p.id;q.vx=q.vy=q.vz=0;q.anim=.4;p.cool=.22;return}
 if(a==='投げ'&&s.rules.destruction){let h=reachRubble(s,p,2.35);if(h&&grabRubble(s,p,h.d))return;
  let dx=Math.sin(p.yaw),dz=-Math.cos(p.yaw);for(let k=.65;k<2.4;k+=.35){let x=p.x+dx*k,z=p.z+dz*k;if(block(s,x,z,p.y+.75))break;let t=treeAt(s,x,z,p.y+.8);if(t){let d=breakTree(s,t,dx*3,dz*3);if(d)grabRubble(s,p,d);return}}
 }
-if(s.rules.destruction&&['殴る','蹴る','超強打','突進'].includes(a)){let h=reachRubble(s,p,reach);if(h){pushRubble(s,p,h,a,boost);return}}
+if(s.rules.destruction&&['殴る','蹴る','超強打'].includes(a)){let h=reachRubble(s,p,reach);if(h){pushRubble(s,p,h,a,boost);return}}
 let q=targets[0];if(q){let combo=a==='殴る'?(p.combo=(s.time-(p.lastHit||0)<1.3?(p.combo||0)+1:1)):0;p.lastHit=s.time;shove(s,p,q,v*(combo%3===0&&combo?1.9:1),up,damage,q.x-p.x,q.z-p.z)}
-if(a==='突進'){p.vx=dx*cp*20*boost;p.vz=dz*cp*20*boost;if(p.air)p.vy=dy*14*boost;p.stun=.45;p.impact=1}
-if(s.rules.destruction&&['超強打','突進','蹴る','殴る'].includes(a))for(let k=.5;k<=reach+.4;k+=special?1:.35)smash(s,p.x+k*dx,p.y+.8,p.z+k*dz,dx*v*.2,dz*v*.2,special?5:1)
+if(s.rules.destruction&&['超強打','蹴る','殴る'].includes(a))for(let k=.5;k<=reach+.4;k+=special?1:.35)smash(s,p.x+k*dx,p.y+.8,p.z+k*dz,dx*v*.2,dz*v*.2,special?5:1)
 }
 function tickObjects(s,dt){
 s.stops=(s.stops||[]).filter(f=>f.until>s.time);for(let b of s.debris)b.frozen=stopped(s,b);
@@ -442,21 +482,22 @@ for(let [k,t] of Object.entries(s.taken))if(t<=s.time)delete s.taken[k]
 for(let p of Object.values(s.players)){
 let u=inputs[p.id]||{};p.talk=Math.max(0,(p.talk||0)-dt*2)
 if(p.dead){if(s.time>=p.dead){if(s.openWorld)spawn(p,0,0,s);else spawn(p)}continue}
-if(p.hp<=0){dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);if(p.grabbedBy&&s.players[p.grabbedBy])release(s,s.players[p.grabbedBy],p);p.dead=s.time+s.rules.respawn;continue}
+if(p.hp<=0){p.dash=null;dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);if(p.grabbedBy&&s.players[p.grabbedBy])release(s,s.players[p.grabbedBy],p);p.dead=s.time+s.rules.respawn;continue}
 if(s.openWorld&&p.hp<100&&s.time>(p.healAt||0))p.hp=Math.min(100,p.hp+4*dt)
 for(let k of ['cool','stun','freeze','fly','shield','anim'])p[k]=Math.max(0,(p[k]||0)-elapsed);if(s.rules.pvp&&stopped(s,{x:p.x,y:p.y+.8,z:p.z},p.id))p.freeze=Math.max(p.freeze,Math.min(.15,elapsed+.08));if(p.cast&&(!p.bag[p.cast.power]||p.freeze||p.stun>.08||s.time-p.cast.at>12))cancelCast(p)
 if(p.grabbedBy){let h=s.players[p.grabbedBy];if(h&&!h.dead&&h.holding===p.id&&h.holdUntil>s.time){p.x=h.x+Math.sin(h.yaw)*1.1;p.z=h.z-Math.cos(h.yaw)*1.1;p.y=h.y+.5;p.yaw=h.yaw+Math.PI;p.vx=p.vy=p.vz=0;continue}if(h)release(s,h,p);p.grabbedBy=''}if(p.holding&&p.holdUntil<s.time){let q=s.players[p.holding];release(s,p,q);shove(s,p,q,27,12,8,Math.sin(p.yaw),-Math.cos(p.yaw))}if(p.freeze>0)continue
-let dx=clamp(+u.x||0,-1,1),dz=clamp(+u.z||0,-1,1),speed=u.fast?Math.max(s.rules.speed*1.65,14):s.rules.speed
+let dx=clamp(+u.x||0,-1,1),dz=clamp(+u.z||0,-1,1),speed=s.rules.speed
 p.yaw=Number.isFinite(u.yaw)?u.yaw:p.yaw;p.pitch=Number.isFinite(u.pitch)?u.pitch:0;p.guard=!!u.guard;p.near=!!u.near;p.mic=!!u.mic;p.pose=['座る','手を振る','寝る'].includes(u.pose)?u.pose:''
 let target=s.players[u.target]
-if(target&&target!==p&&!target.dead){let x=target.x-p.x,z=target.z-p.z,d=Math.hypot(x,z);if(u.aim)p.yaw=Math.atan2(x,-z);if(u.follow&&d>1.1){dx=x/d;dz=z/d;speed=d>15?Math.max(s.rules.speed*1.65,14):speed}if(u.autoGuard&&target.anim&&dist(p,target)<3)p.guard=true}
+if(target&&target!==p&&!target.dead){let x=target.x-p.x,z=target.z-p.z,d=Math.hypot(x,z);if(u.aim)p.yaw=Math.atan2(x,-z);if(u.follow&&d>1.1){dx=x/d;dz=z/d;speed=s.rules.speed}if(u.autoGuard&&target.anim&&dist(p,target)<3)p.guard=true}
 let ground=Math.max(floorAt(s,p.x,p.z,p.y),rubbleFloor(s,p.x,p.z,p.y+.05)),air=p.y>ground+.06
 p.air=air;p.move=Math.min(22,Math.hypot(p.vx,p.vz))
+if(p.dash){advanceDash(s,p,dt);continue}
 if(!p.stun){if((!air&&!p.impact)||p.fly){let a=1-Math.exp(-dt*9);p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(!p.impact){let a=1-Math.exp(-dt*4.3);p.vx+=(dx*speed-p.vx)*a;p.vz+=(dz*speed-p.vz)*a}else if(u.recover){p.vx*=.92;p.vz*=.92;p.vy=Math.max(-15,p.vy);p.impact=0}
 if(p.fly)p.vy+=( (u.jump?15:u.guard?-15:0)-p.vy)*Math.min(1,dt*6)
 else if(!air&&u.jump&&!p.jumpHeld){p.vy=Math.sqrt(2*3.6*s.rules.gravity);p.impact=0}p.jumpHeld=!!u.jump
 if((u.auto||u.counter&&target?.anim)&&Object.values(s.players).some(q=>q!==p&&!q.dead&&dist(p,q)<1.65&&(q.x-p.x)*Math.sin(p.yaw)-(q.z-p.z)*Math.cos(p.yaw)>0))attack(s,p,p.holding?'投げ':u.combo&&p.combo%3===2?'蹴る':'殴る')}
-let steps=Math.min(70,Math.ceil(Math.hypot(p.vx,p.vz)*dt/.65)+1)
+let steps=Math.min(70,Math.ceil(Math.hypot(p.vx,p.vz)*dt/(p.impact?.32:.65))+1)
 for(let i=0;i<steps&&p.hp>0;i++){
 let t=dt/steps,x=clamp(p.x+p.vx*t,-4999,4999),z=clamp(p.z+p.vz*t,-4999,4999),b=block(s,x,z,p.y+.75),v=Math.hypot(p.vx,p.vz);let obstacle=rubbleAt(s,x,p.y+.8,z,.05,1.0);if(obstacle&&!obstacle.removed){if(p.impact&&v>15)damageRubble(s,obstacle,35+v,{x:p.x,y:p.y+.8,z:p.z},v*.25);else{x=p.x;z=p.z;p.vx*=.2;p.vz*=.2}}
 if(b){let normal=b.kind==='wallX'?Math.abs(p.vx):b.kind==='wallZ'?Math.abs(p.vz):v,energy=35*normal**2,impact=(p.impact||p.stun||air)&&normal>9;
@@ -480,7 +521,7 @@ if(debrisContact){let d=debrisContact,dx=p.x-d.x,dz=p.z-d.z,n=Math.hypot(dx,dz)|
 const i0=Math.round(p.x/48),j0=Math.round(p.z/48);
 for(let i=i0-1;i<=i0+1;i++)for(let j=j0-1;j<=j0+1;j++){
  let c=cube(i,j);if(s.taken[c.id]||Math.hypot(p.x-c.x,p.z-c.z)>2.4)continue;c.y=terrain(c.x,c.z,s)+1;
- if(Math.abs(p.y+.8-c.y)>2.1)continue;let keys=Object.keys(p.bag),reward=cubeReward(i,j,s.cubeCycles?.[c.id]||0),a=reward.power;if(!p.bag[a]&&keys.length>=(s.rules.capacity||26))continue;
+ if(Math.abs(p.y+.8-c.y)>2.1)continue;let keys=Object.keys(p.bag),reward=cubeReward(i,j,s.cubeCycles?.[c.id]||0),a=reward.power;if(!p.bag[a]&&keys.length>=(s.rules.capacity||25))continue;
  p.bag[a]=Math.min(99,(p.bag[a]||0)+s.rules.uses);s.taken[c.id]=s.time+s.rules.delay;s.cubeCycles??={};s.cubeCycles[c.id]=(s.cubeCycles[c.id]||0)+1;p.lastLoot={power:a,rarity:reward.rarity,at:s.time};effect(s,p,'取得');
 }
 }
