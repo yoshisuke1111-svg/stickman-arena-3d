@@ -12,6 +12,8 @@ if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Acc
 if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','fracture.mjs','camera-motion.mjs','abilities.mjs','sfx.js','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
 if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','fracture.mjs','camera-motion.mjs','abilities.mjs','sfx.js','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
 
+if(path==='/world-admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});return res.end(fs.readFileSync('world-admin.html'))}
+if(path==='/api/world-admin')return worldAdmin(req,res);
 if(path.startsWith('/api/avatar/'))return avatarApi(req,res,path);
 if(path.startsWith('/api/'))return httpApi(req,res,path);
 if(path==='/healthz'){res.writeHead(200);return res.end('ok')}
@@ -34,6 +36,27 @@ if(d.load&&typeof d.load==='object'){s.collapseQueue=[];s.revision=(s.revision||
 if(Array.isArray(d.ids)){let i=0;for(let id of d.ids.slice(0,9)){let p=s.players[id];if(!p)continue
 if(d.scatter)spawn(p);else if(d.gather&&Number.isFinite(d.x)&&Number.isFinite(d.z)){let x=clamp(d.x+2*(i%3-1),-4999,4999),z=clamp(d.z+2*Math.floor(i/3),-4999,4999);spawn(p,x,z);p.y=Number.isFinite(d.y)?clamp(d.y,-500,5000):block(s,x,z)?.h??terrain(x,z,s);i++}
 if(d.recover)p.hp=100;if(d.clearBag)p.bag={};if(d.power&&powers.includes(d.power)&&(Object.keys(p.bag).length<s.rules.capacity||p.bag[d.power]))p.bag[d.power]=Math.min(99,(p.bag[d.power]||0)+s.rules.uses)}}}
+// World administration is separate from player credentials. No key is shipped in the client.
+function worldAdmin(req,res){
+ const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data))};
+ const key=process.env.WORLD_ADMIN_KEY||'',provided=(req.headers.authorization||'').replace(/^Bearer /,'');
+ if(key.length<24)return reply(503,{error:'管理者キーが設定されていません'});
+ const hash=v=>crypto.createHash('sha256').update(v).digest();
+ if(!crypto.timingSafeEqual(hash(key),hash(provided)))return reply(401,{error:'管理者キーが正しくありません'});
+ if(!['GET','POST'].includes(req.method))return reply(405,{error:'method'});
+ let r=roomMap.get(WORLD);
+ if(!r){const s=initial();s.openWorld=true;s.craterStep=2;r={s,inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:null,empty:0};roomMap.set(WORLD,r)}
+ const s=r.s;
+ const snapshot=()=>({version:4,craterStep:s.craterStep,broken:s.broken,cuts:s.cuts,craters:s.craters,mounds:s.mounds,debris:s.debris,rules:s.rules});
+ const view=()=>({time:s.time,rules:s.rules,powers,players:Object.values(s.players).map(p=>({id:p.id,name:p.look.name,hp:p.hp,x:p.x,y:p.y,z:p.z,bag:p.bag})),rubble:s.debris.length,broken:Object.keys(s.broken).length});
+ if(req.method==='GET')return reply(200,new URL(req.url,'http://local').searchParams.has('snapshot')?snapshot():view());
+ let count=0,chunks=[];req.on('data',b=>{count+=b.length;if(count<=4*1024*1024)chunks.push(b)});req.on('end',()=>{try{
+ if(count>4*1024*1024)return reply(413,{error:'保存ファイルが大きすぎます'});
+ const d=JSON.parse(Buffer.concat(chunks).toString());if(!d||typeof d!=='object'||Array.isArray(d))return reply(400,{error:'無効な操作'});
+ if(d.load&&(!d.load.rules||d.load.craterStep!==s.craterStep||!d.load.broken||typeof d.load.broken!=='object'))return reply(400,{error:'保存ファイルが無効です'});
+ admin(r,d);return reply(200,view());
+ }catch(e){return reply(400,{error:'操作を反映できませんでした'})}});
+}
 function connectRoom(sock,req){
 sock.on('error',()=>{try{sock.close()}catch{}});
 let url=new URL(req.url,'http://local'),[,type,code]=url.pathname.split('/')
@@ -44,7 +67,7 @@ if(type==='host'&&code===WORLD)return sock.close(1008);if(type==='host'||type===
 if(!r||r.clients.size>=9)return sock.close(1008);if(r.s.openWorld&&type==='join')return sock.close(1008)
 if(type==='resume'){resume=url.searchParams.get('token')||'';id=r.tokens.get(resume);let old=r.dormant.get(id);if(!id||!old||old.until<Date.now()||r.clients.has(id))return sock.close(1008);r.s.players[id]=old.player;r.dormant.delete(id)}
 else r.tokens.set(resume,id)
-if(!r.clients.size){r.host=id;r.lastTick=performance.now()}r.empty=0;r.clients.set(id,sock);send(sock,{id,host:id===r.host,resume});let count=0,bytes=0,last=Date.now(),explicit=false
+if(!r.clients.size){r.host=id;r.lastTick=performance.now()}r.empty=0;r.clients.set(id,sock);send(sock,{id,host:!r.s.openWorld&&id===r.host,resume});let count=0,bytes=0,last=Date.now(),explicit=false
 sock.on('message',(raw,isBinary)=>{let now=Date.now();if(now-last>1000){last=now;count=bytes=0}if(++count>120||(bytes+=raw.length)>150000)return
 try{let d=JSON.parse(raw);if(!d||typeof d!=='object')return;let p=r.s.players[id]
 if(d.join){if(!p){p=r.s.players[id]=player(id,appearance(d.join));if(r.s.openWorld){let n=Object.keys(r.s.players).length-1;spawn(p,(-3+n%3*3),(-3+Math.floor(n/3)*3),r.s);p.equipped='';p.weapon='拳銃';p.look.preset=Math.round(p.look.preset)}else if(id===r.host)rules(r.s,d.rules)}return}
@@ -56,11 +79,11 @@ if(d.removeModel&&p.look.model){r.models.delete(p.look.model);delete p.look.mode
 if(d.u){r.inputs[id]=input(d.u);r.inputs[id].last=Date.now();p.mic=r.inputs[id].mic;p.near=r.inputs[id].near}
 if(d.castCancel)cancelCast(p);if(typeof d.castStart==='string')startCast(r.s,p,d.castStart);
 if(typeof d.attack==='string'){if(r.inputs[id]){p.yaw=r.inputs[id].yaw;p.pitch=r.inputs[id].pitch}attack(r.s,p,d.attack)}
-if(d.admin&&r.host===id)admin(r,d.admin)
+if(d.admin&&!r.s.openWorld&&r.host===id)admin(r,d.admin)
 if(typeof d.chat==='string'&&d.chat.trim()&&Date.now()-(p.lastChat||0)>500){p.lastChat=Date.now();let m={id:crypto.randomUUID(),from:p.look.name,text:d.chat.trim().slice(0,140)};r.s.chat.push(m);if(r.s.chat.length>30)r.s.chat.shift()}
 if(typeof d.voice==='string'&&d.voice.length<=6000&&p.mic&&/^[A-Za-z0-9+/=]+$/.test(d.voice)){p.talk=Number.isFinite(d.level)?clamp(d.level,0,1):.3;for(let [k,c] of r.clients){if(k===id)continue;let q=r.s.players[k];if(!q)continue;let distance=dist(p,q);if(p.near||q.near){if(distance>=r.s.rules.range)continue}send(c,{voice:d.voice,from:id})}}
 }catch(e){if(Date.now()-lastMessageError>3000){lastMessageError=Date.now();console.error('client message:',e.message)}}})
-sock.on('close',()=>{if(r.clients.get(id)!==sock)return;r.clients.delete(id);let p=r.s.players[id];if(p&&!explicit){p.mic=false;p.talk=0;p.vx=p.vy=p.vz=0;p.holding='';p.grabbedBy='';cancelCast(p);r.dormant.set(id,{player:p,until:Date.now()+90000})}else{r.tokens.delete(resume);if(p?.look.model)r.models.delete(p.look.model)}delete r.s.players[id];delete r.inputs[id];if(!r.clients.size){r.empty=Date.now();if(!r.s.openWorld&&explicit&&!r.dormant.size)roomMap.delete(code)}else if(id===r.host){r.host=r.clients.keys().next().value;send(r.clients.get(r.host),{promoted:true})}})
+sock.on('close',()=>{if(r.clients.get(id)!==sock)return;r.clients.delete(id);let p=r.s.players[id];if(p&&!explicit){p.mic=false;p.talk=0;p.vx=p.vy=p.vz=0;p.holding='';p.grabbedBy='';cancelCast(p);r.dormant.set(id,{player:p,until:Date.now()+90000})}else{r.tokens.delete(resume);if(p?.look.model)r.models.delete(p.look.model)}delete r.s.players[id];delete r.inputs[id];if(!r.clients.size){r.empty=Date.now();if(!r.s.openWorld&&explicit&&!r.dormant.size)roomMap.delete(code)}else if(id===r.host){r.host=r.clients.keys().next().value;if(!r.s.openWorld)send(r.clients.get(r.host),{promoted:true})}})
 
 }
 ws.on('connection',connectRoom)
