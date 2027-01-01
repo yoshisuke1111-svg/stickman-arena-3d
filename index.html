@@ -122,7 +122,7 @@ body{overscroll-behavior:none}
 }
 /* Compact translucent thumb controls, sized to the logical landscape stage. */
 #gameStage{container-type:size}
-#gameStage #hud{--edge:clamp(9px,2.3cqh,16px);--action:clamp(54px,19cqh,78px);--action-gap:7px;--action-block:calc(var(--action)*2 + var(--action-gap))}
+#gameStage #hud{--edge:clamp(9px,2.3cqh,16px);--action:clamp(49px,15.5cqh,64px);--action-gap:6px;--action-block:calc(var(--action)*2 + var(--action-gap))}
 #gameStage #stick{left:calc(var(--edge) + 8px);bottom:calc(var(--edge) + 37px);width:clamp(85px,26cqh,120px);height:clamp(85px,26cqh,120px);background:rgba(20,25,30,.18);border:1.5px solid #ffffff71}
 #gameStage #knob{width:42%;height:42%;background:#ffffff4d;border:1px solid #ffffff8a;pointer-events:none}
 #gameStage #stick.pressed{border-color:#ffffffb0;background:#ffffff14}
@@ -131,8 +131,8 @@ body{overscroll-behavior:none}
 #gameStage #hp{height:4px;background:#20283190}
 #gameStage #pos{font-size:10px;color:#fff;line-height:1.2}
 #gameStage #actions{grid-template-columns:repeat(2,var(--action));gap:var(--action-gap);bottom:calc(var(--edge) + 4px);right:var(--edge)}
-#gameStage #actions button{width:var(--action);min-width:var(--action);height:var(--action);border-radius:50%;font-size:15px;font-weight:750;line-height:1.05;padding:1px;border-color:#ffffffa0;background:#10182054!important}
-#gameStage #actions #jump{border-color:#ffffffcc;font-size:16px;grid-row:2;grid-column:2}
+#gameStage #actions button{width:var(--action);min-width:var(--action);height:var(--action);border-radius:50%;font-size:13px;font-weight:700;line-height:1.05;padding:1px;border-color:#ffffff97;background:#10182044!important}
+#gameStage #actions #jump{border-color:#ffffffb0;font-size:14px;grid-row:2;grid-column:2}
 #gameStage #actions #punch{grid-row:2;grid-column:1}
 #gameStage #actions #kick{grid-row:1;grid-column:1}
 #gameStage #actions #run{grid-row:1;grid-column:2}
@@ -140,7 +140,7 @@ body{overscroll-behavior:none}
 #gameStage #skills{right:calc(var(--edge) + var(--action-block) + 9px);max-width:calc(100% - var(--action-block) - 150px);bottom:calc(var(--edge) + 4px)}
 #gameStage #skills .equip{background:none;border:0;padding:0;gap:6px;flex-direction:column;align-items:center}
 #gameStage #skills .equip select{width:var(--action);max-width:var(--action);min-width:0;height:34px;font-size:13px;border-radius:15px;background:#10182060!important}
-#gameStage #skills .equip #shoot{width:var(--action);min-width:var(--action);height:var(--action);padding:2px;font-size:15px;font-weight:750;border-radius:50%;border-color:#ffffffa0;background:#10182054!important}
+#gameStage #skills .equip #shoot{width:var(--action);min-width:var(--action);height:var(--action);padding:2px;font-size:13px;font-weight:700;border-radius:50%;border-color:#ffffff97;background:#10182044!important}
 /* Large and isolated ability keys, above the aiming/attack cluster. */
 #gameStage #powerTray{position:absolute;top:calc(var(--edge) + 38px);right:var(--edge);display:flex;align-items:center;gap:5px;max-width:calc(100% - 2 * var(--edge));pointer-events:none}
 #gameStage #lootSkills{display:grid;grid-template-columns:none;grid-template-rows:repeat(var(--power-rows,1),var(--power-h,64px));grid-auto-flow:column;grid-auto-columns:var(--power-w,82px);gap:var(--power-gap,7px);width:var(--power-display-width,82px);max-width:none;justify-content:start;flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior:contain;pointer-events:auto;scroll-snap-type:x proximity;touch-action:none}
