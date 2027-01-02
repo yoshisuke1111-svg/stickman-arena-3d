@@ -310,9 +310,9 @@ Object.assign(q,{vx:dx/d*clamp(v*f,-150,150),vz:dz/d*clamp(v*f,-150,150),vy:clam
 export function crater(s,x,z,r,depth){
  if(!s.rules.destruction||Object.keys(s.craters).length>6500)return;
  let cCount=Object.keys(s.craters).length,mCount=Object.keys(s.mounds||{}).length,step=s.craterStep||2,radius=r*4+2,cx=Math.round(x/step),cz=Math.round(z/step),n=Math.ceil(radius/step),volume=0;
- depth=Math.min(depth,18);s.mounds??={};const before=terrain(x,z,s);
+ depth=Math.min(depth,162);s.mounds??={};const before=terrain(x,z,s);
  for(let i=-n;i<=n;i++)for(let j=-n;j<=n;j++){let xx=(cx+i)*step,zz=(cz+j)*step,d=Math.hypot(xx-x,zz-z)/radius;if(d>=1)continue;
-  const key=(cx+i)+','+(cz+j),old=s.craters[key]||0;if(!old&&cCount>=6500)continue;if(!old)cCount++;let next=Math.min(35,old+depth*(1-d*d)**2);s.craters[key]=next;volume+=(next-old)*step*step;if(s.mounds[key])delete s.mounds[key]
+  const key=(cx+i)+','+(cz+j),old=s.craters[key]||0;if(!old&&cCount>=6500)continue;if(!old)cCount++;let next=Math.min(450,old+depth*(1-d*d)**2);s.craters[key]=next;volume+=(next-old)*step*step;if(s.mounds[key])delete s.mounds[key]
  }
  // Soil accumulates as a jagged raised lip; excavation is not merely a hole.
  for(let i=-n-2;i<=n+2;i++)for(let j=-n-2;j<=n+2;j++){
@@ -329,13 +329,19 @@ export function crater(s,x,z,r,depth){
  // Excavation that removes foundations also removes their ability to carry load.
  for(let i=Math.floor((x-radius)/48);i<=Math.floor((x+radius)/48);i++)for(let j=Math.floor((z-radius)/48);j<=Math.floor((z+radius)/48);j++){
   let b=building(i,j);if(!b.h)continue;
-  if(radius>45){
+  if(radius>45||depth>18){
    // Check support across the footprint once, without spawning 32 wall bodies.
    if(s.collapsed[b.id]===0||Math.hypot(b.x-x,b.z-z)>radius+b.w*1.42)continue;
    let unsupported=0;
    for(const dx of [-b.w,0,b.w])for(const dz of [-b.w,0,b.w])
     if(b.base-terrain(b.x+dx,b.z+dz,s)>1.15)unsupported++;
-   if(unsupported>=5){
+   if(unsupported>=5||Math.hypot(b.x-x,b.z-z)<=radius){
+    if(Math.hypot(b.x-x,b.z-z)<=radius){
+     const top=s.collapsed[b.id]??Math.ceil(b.h/3);
+     for(let k=0;k<4;k++){const a=k*Math.PI/2+.4,sz=Math.min(5,b.w*.55);fragment(s,b.x+Math.cos(a)*b.w*.5,b.base+Math.min(b.h*.4,12)+k*.6,b.z+Math.sin(a)*b.w*.5,sz,Math.cos(a)*5,2,Math.sin(a)*5,false,[sz,sz*.65,sz*.85],3);}
+     s.collapsed[b.id]=0;s.broken[b.id+':collapse,0']=1;s.revision++;
+     s.collapseQueue=s.collapseQueue.filter(q=>q.id!==b.id);continue;
+    }
     const q=s.collapseQueue.find(q=>q.id===b.id);
     if(q)q.f=0;
     else s.collapseQueue.push({id:b.id,f:0,whole:true,at:s.time+.12,leanX:(x-b.x)/radius,leanZ:(z-b.z)/radius});
@@ -503,7 +509,7 @@ function attackCrater(s,x,z,r,depth){
   }
   s.craterStep=12;s.revision++
  }
- crater(s,x,z,(radius*MATERIAL_RADIUS-2)/4,h)
+ crater(s,x,z,(radius*MATERIAL_RADIUS/3-2)/4,h*9)
 }
 function attackVolume(s,x,y,z,radius,force,limit=40){
  fractureVolume(s,x,y,z,radius*blastScale,force,Math.min(32,limit*MATERIAL_POWER),MATERIAL_POWER);
