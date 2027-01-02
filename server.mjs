@@ -74,7 +74,7 @@ function worldAdmin(req,res){
  }
  if(!['GET','POST'].includes(req.method))return reply(405,{error:'method'});
  let r=roomMap.get(WORLD);
- if(!r){const s=initial();s.openWorld=true;s.craterStep=2;addBots(s,6,30,"free",appearance);r={s,inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:null,empty:0};roomMap.set(WORLD,r)}
+ if(!r){const s=initial();s.openWorld=true;s.craterStep=2;r={s,inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:null,empty:0};roomMap.set(WORLD,r)}
  const s=r.s;
  const snapshot=()=>({version:4,craterStep:s.craterStep,broken:s.broken,cuts:s.cuts,craters:s.craters,mounds:s.mounds,debris:s.debris,rules:s.rules});
  const view=()=>({time:s.time,rules:s.rules,powers,players:Object.values(s.players).map(p=>({id:p.id,name:p.look.name,hp:p.hp,x:p.x,y:p.y,z:p.z,bag:p.bag,bot:p.bot||null})),rubble:s.debris.length,broken:Object.keys(s.broken).length});
@@ -92,7 +92,7 @@ let url=new URL(req.url,'http://local'),[,type,code]=url.pathname.split('/')
 if(!/^[A-Z2-9]{8}$/.test(code)||!['host','join','resume','world'].includes(type))return sock.close(1008)
 if(type==='world')code=WORLD;
 let r=roomMap.get(code),id=crypto.randomUUID(),resume=crypto.randomBytes(24).toString('base64url')
-if(type==='host'&&code===WORLD)return sock.close(1008);if(type==='host'||type==='world'&&!r){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:id,empty:0};r.s.openWorld=type==='world';if(r.s.openWorld){r.s.craterStep=2;addBots(r.s,6,30,"free",appearance)}roomMap.set(code,r)}
+if(type==='host'&&code===WORLD)return sock.close(1008);if(type==='host'||type==='world'&&!r){if(r||roomMap.size>=maxRooms)return sock.close(1008);r={s:initial(),inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:id,empty:0};r.s.openWorld=type==='world';if(r.s.openWorld)r.s.craterStep=2;roomMap.set(code,r)}
 if(!r||r.clients.size>=9)return sock.close(1008);if(r.s.openWorld&&type==='join')return sock.close(1008)
 if(type==='resume'){resume=url.searchParams.get('token')||'';id=r.tokens.get(resume);let old=r.dormant.get(id);if(!id||!old||old.until<Date.now()||r.clients.has(id))return sock.close(1008);r.s.players[id]=old.player;r.dormant.delete(id)}
 else r.tokens.set(resume,id)

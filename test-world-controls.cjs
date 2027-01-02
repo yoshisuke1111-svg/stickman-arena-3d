@@ -6,7 +6,11 @@ const wait=(ws,f)=>new Promise(resolve=>{function on(b){const d=JSON.parse(b);if
 async function player(name){const ws=new WS('ws://127.0.0.1:'+port+'/world/WORLD226');sockets.push(ws);const {id}=await wait(ws,d=>d.id);ws.send(JSON.stringify({join:{name}}));await wait(ws,d=>d.state?.players[id]);return {ws,id}}
 server.stdout.once('data',async()=>{try{
  const a=await player('A'),b=await player('B'),bots=d=>Object.values(d.state?.players||{}).filter(p=>p.bot).length;
+ const first=await wait(b.ws,d=>d.state?.players[a.id]);
+ assert.equal(bots(first),0);
+ a.ws.send(JSON.stringify({botsEnabled:true}));
  await wait(b.ws,d=>bots(d)===6);
+ await new Promise(r=>setTimeout(r,1300));
  a.ws.send(JSON.stringify({botsEnabled:false}));
  await wait(b.ws,d=>d.state?.players[a.id]&&bots(d)===0);
  const c=await player('C');await wait(c.ws,d=>d.state?.players[a.id]&&bots(d)===0);

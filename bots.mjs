@@ -5,7 +5,7 @@ import {abilities} from './abilities.mjs'
 export const MAX_BOTS=6
 const memories=new WeakMap(),names=['アオ','ミドリ','ハル','レン','ユキ','ソラ'],modes=['free','enemy','ally','neutral']
 const angle=(x,z)=>Math.atan2(x,-z),wrap=a=>Math.atan2(Math.sin(a),Math.cos(a)),rand=(a,b)=>a+Math.random()*(b-a)
-const memory=s=>{if(!memories.has(s))memories.set(s,new Map());return memories.get(s)}
+
 export function addBots(s,count=1,difficulty=30,mode='free',appearance=a=>a){
  const created=[];const n=Math.min(MAX_BOTS-Object.values(s.players).filter(p=>p.bot).length,clamp(Math.floor(+count||0),0,MAX_BOTS))
  for(let i=0;i<n;i++){
@@ -16,8 +16,8 @@ export function addBots(s,count=1,difficulty=30,mode='free',appearance=a=>a){
  // Let new free agents notice a nearby opponent rather than always chase a human.
  for(const p of created){if(p.bot.mode!=='free')continue;const q=created.filter(q=>q!==p&&q.bot.mode==='free').sort((a,b)=>dist(p,a)-dist(p,b))[0];if(q)p.yaw=angle(q.x-p.x,q.z-p.z)+rand(-.35,.35)}
 }
-export function editBots(s,ids,difficulty,mode){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;if(Number.isFinite(difficulty))p.bot.difficulty=clamp(Math.round(difficulty),0,100);if(modes.includes(mode))p.bot.mode=mode;memory(s).delete(id)}}
-export function removeBots(s,ids,inputs){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;dropRubble(s,p);for(const q of Object.values(s.players)){if(q.holding===id)q.holding='';if(q.grabbedBy===id)q.grabbedBy=''}delete s.players[id];delete inputs[id];memory(s).delete(id)}}
+export function editBots(s,ids,difficulty,mode){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;if(Number.isFinite(difficulty))p.bot.difficulty=clamp(Math.round(difficulty),0,100);if(modes.includes(mode))p.bot.mode=mode;memories.delete(p)}}
+export function removeBots(s,ids,inputs){for(const id of ids||[]){const p=s.players[id];if(!p?.bot)continue;dropRubble(s,p);for(const q of Object.values(s.players)){if(q.holding===id)q.holding='';if(q.grabbedBy===id)q.grabbedBy=''}delete s.players[id];delete inputs[id];memories.delete(p)}}
 function canTarget(p,q){if(q===p||q.dead||q.hp<=0)return false;const a=p.bot.mode,b=q.bot?.mode;if(a==='neutral')return q.id===p.lastAttacker;if(a==='ally')return b==='enemy'||b==='free';if(a==='enemy')return !q.bot||b==='ally';return b!=='neutral'}
 function clear(s,p,yaw,d=2.1){let x=p.x,z=p.z;for(let k=.5;k<=d;k+=.5){x=p.x+Math.sin(yaw)*k;z=p.z-Math.cos(yaw)*k;if(block(s,x,z,p.y+.8)||treeAt(s,x,z,p.y+.8)||rubbleAt(s,x,p.y+.65,z,.1,.45)||terrain(x,z,s)>p.y+.7)return false}return true}
 function bestRoute(s,p,desired){for(const offset of [0,.55,-.55,1.05,-1.05,1.75,-1.75,2.8])if(clear(s,p,desired+offset))return desired+offset;return null}
@@ -43,8 +43,8 @@ const closePowers=['超強打','衝撃波','重力波','斥力','氷結','地裂
 const rangeLimits={超強打:3.8,衝撃波:32,重力波:35,氷結:25,念動力:24,引力:44,旋風:55,地裂波:48,時空斬撃:45,星雨:50,隕石:85,天衝砲:75,流星群:85,震天波:50,雷嵐:80,真空断層:65,星冠弾:60};
 export function stepBots(s,inputs,dt){
  for(const p of Object.values(s.players)){
-  if(!p.bot)continue;const skill=p.bot.difficulty/100;let m=memory(s).get(p.id)
-  if(!m){m={next:0,seen:-100,fire:s.time+rand(.7,2),yaw:p.yaw,error:0,strafe:1,goalUntil:0,pause:0,loot:null,visible:false,sightAt:0,routeAt:0,abilityAt:s.time+rand(1.5,3.5),dashAt:s.time+rand(2,5)};memory(s).set(p.id,m)}
+  if(!p.bot)continue;const skill=p.bot.difficulty/100;let m=memories.get(p)
+  if(!m){m={next:0,seen:-100,fire:s.time+rand(.7,2),yaw:p.yaw,error:0,strafe:1,goalUntil:0,pause:0,loot:null,visible:false,sightAt:0,routeAt:0,abilityAt:s.time+rand(1.5,3.5),dashAt:s.time+rand(2,5)};memories.set(p,m)}
   const u={x:0,z:0,yaw:p.yaw,pitch:p.pitch||0,near:true,mic:false,last:Date.now()};inputs[p.id]=u
   if(p.dead||p.hp<=0||p.freeze||p.stun>.08||p.grabbedBy||p.dash){if(p.cast)cancelCast(p);m.cast=null;continue}
   if(s.time>=m.next)choose(s,p,m,skill)

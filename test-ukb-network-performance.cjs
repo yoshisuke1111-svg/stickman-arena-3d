@@ -6,7 +6,7 @@ async function player(name){const ws=new WS('ws://127.0.0.1:'+port+'/world/WORLD
 server.stdout.once('data',async()=>{try{
  const {InputCadence}=await import('./visual-performance.mjs');
  const a=await player('A'),b=await player('B');let initial=(await wait(b.ws,d=>d.state?.players[a.id])).state;
- assert(initial.openWorld);assert(Object.values(initial.players).some(p=>p.bot));
+ assert(initial.openWorld);assert(!Object.values(initial.players).some(p=>p.bot));
  const p0=initial.players[a.id],ctrl=new InputCadence();
  // One input remains effective on authoritative simulation without 30Hz resend.
  a.ws.send(ctrl.packet({x:0,z:-1,yaw:0,pitch:0},0));let moved=(await wait(b.ws,d=>d.state?.players[a.id]&&d.state.players[a.id].z<p0.z-1)).state.players[a.id];assert(moved.z<p0.z-1);
@@ -14,5 +14,5 @@ server.stdout.once('data',async()=>{try{
  let hop=(await wait(b.ws,d=>d.state?.players[a.id]?.y>moved.y+.4)).state.players[a.id];assert(hop.y>moved.y+.4);
  a.ws.send(ctrl.packet({x:0,z:0,yaw:0,pitch:0,jump:false},500,true));
  const admin=await fetch('http://127.0.0.1:'+port+'/world-admin');assert.equal(admin.status,200);
- console.log('PASS shared world, BOTs, sparse movement, remote jump and admin page');
+ console.log('PASS shared world, no initial BOTs, sparse movement, remote jump and admin page');
  }catch(e){console.error(e);process.exitCode=1}finally{clearTimeout(timer);for(const s of sockets)s.close();server.kill()}})

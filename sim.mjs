@@ -661,6 +661,15 @@ s.time+=elapsed;heldRubbleStep(s);tickObjects(s,dt);s.fx=s.fx.filter(e=>e.t>s.ti
 for(let [k,t] of Object.entries(s.taken))if(t<=s.time)delete s.taken[k]
 for(let p of Object.values(s.players)){
 let u=inputs[p.id]||{};p.talk=Math.max(0,(p.talk||0)-dt*2)
+if(p.bot&&(p.dead||p.hp<=0)){
+ dropRubble(s,p);
+ for(const q of Object.values(s.players)){
+  if(q.holding===p.id)q.holding='';
+  if(q.grabbedBy===p.id)q.grabbedBy='';
+ }
+ delete inputs[p.id];delete s.players[p.id];
+ continue
+}
 if(p.dead){if(s.time>=p.dead){if(s.openWorld)spawn(p,0,0,s);else spawn(p)}continue}
 if(p.hp<=0){p.dash=null;dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);if(p.grabbedBy&&s.players[p.grabbedBy])release(s,s.players[p.grabbedBy],p);p.dead=s.time+s.rules.respawn;continue}
 if(s.openWorld&&p.hp<MAX_HP&&s.time>(p.healAt||0))p.hp=Math.min(MAX_HP,p.hp+6*dt)
