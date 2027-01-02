@@ -356,4 +356,54 @@ else{for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(
 // Keep the player's real aim unchanged; shake only the rendered first-person camera.
 if(realFP&&shakeEnabled){cam.translateX(motion.x);cam.translateY(motion.y);cam.rotateX(motion.pitch);cam.rotateY(motion.yaw);cam.rotateZ(motion.roll)}
 battleVfx.update(s,p,dt,renderer.domElement.height);
-if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-100%);font-size:12px;white-space:nowrap;background:#10223d99;padding:3px 6px;border-radius:4px';document.getElementById('gameStage').append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=a.root.position.clone();pt.y+=2*q.look.height;pt.project(cam);if(pt.z>1||pt.z< -1)continue;if(Math.abs(pt.x)>1.15||Math.abs(pt.y)>1.15)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';let name=q.look.name+'  '+Math.round(q.hp)+' HP';if(node.textContent!==name)node.textContent=name}}
+if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.updateMatrixWorld();
+const placed=[];
+for(const a of Object.values(people)){
+ const q=s.players[a.pid];
+ if(!q||edit||title||q.id===id||q.dead||(q.bot&&dist(p,q)>110)){
+  if(a.label)a.label.hidden=true;
+  continue
+ }
+ const d=dist(p,q),pt=a.markerPoint??=new T.Vector3();
+ if(a.root.visible)pt.copy(a.root.position);else pt.set(q.x,q.y,q.z);
+ pt.y+=2*(q.look.height||1);
+ pt.applyMatrix4(cam.matrixWorldInverse);
+ const back=pt.z>=0;
+ let x,y;
+ if(back){
+  // Rear hemisphere maps to the lower edge, directly behind points down.
+  x=pt.x; y=Math.max(.001,pt.z)
+ }else{
+  pt.applyMatrix4(cam.projectionMatrix);
+  x=pt.x;y=-pt.y
+ }
+ const edge=back||Math.abs(x)>1||Math.abs(y)>1;
+ if(q.bot&&edge){if(a.label)a.label.hidden=true;continue}
+ let node=a.label;
+ if(!node){
+  node=a.label=document.createElement('div');
+  node.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);font-size:12px;line-height:16px;white-space:nowrap;background:#10223dbb;padding:2px 5px;border-radius:4px';
+  document.getElementById('gameStage').append(node)
+ }
+ const arrow=edge?'→↘↓↙←↖↑↗'[(Math.round(Math.atan2(y,x)/(.25*Math.PI))+8)%8]+' ':'';
+ const name=Array.from(q.look.name||'名無し').slice(0,edge?6:12).join('');
+ const label=arrow+name+(q.bot?'':' '+Math.round(d)+'m')+(edge||d>110?'':' '+Math.round(q.hp)+' HP');
+ if(node.textContent!==label)node.textContent=label;
+ node.hidden=false;
+ const half=Math.min(vw*.46,8+Array.from(label).reduce((w,c)=>w+(c.charCodeAt(0)>127?13:8),0)/2);
+ const scale=edge?1/Math.max(Math.abs(x),Math.abs(y)):1;
+ const left=Math.min(vw-half,Math.max(half,(1+x*scale)*vw/2));
+ const low=edge?Math.min(52,vh*.2):12,high=vh-(edge?36:12);
+ const base=Math.max(low,Math.min(high,(1+y*scale)*vh/2-10));
+ let top=base;
+ if(!q.bot){
+  for(let k=1;k<=placed.length*2;k++){
+   if(!placed.some(b=>Math.abs(b.left-left)<half+b.half&&Math.abs(b.top-top)<21))break;
+   const offset=Math.ceil(k/2)*22*(k%2?1:-1);
+   if(base+offset>=low&&base+offset<=high)top=base+offset
+  }
+  placed.push({left,top,half})
+ }
+ node.style.left=Math.round(left)+'px';node.style.top=Math.round(top)+'px';
+}
+}

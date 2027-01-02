@@ -23,16 +23,16 @@ spawn(caster,0,0,blast);caster.bag['衝撃波']=1;attack(blast,caster,'衝撃波
 crater(base,0,0,1,1.3);
 const volume=w=>Object.values(w.craters).reduce((a,b)=>a+b,0)*w.craterStep**2;
 const ratio=volume(blast)/volume(base);
-assert(Math.abs(ratio-2000)<30);
-assert.equal(distant.hp,200);
-assert(blast.craters["13,0"]>0&&!blast.craters["14,0"]);
-assert(terrain(132,0,blast)<terrain(132,0));
+assert(Math.abs(ratio-392)<30);
+assert.equal(distant.hp,200);assert(Math.abs(blast.craters["0,0"]-12.7)<.1);
+assert(blast.craters["6,0"]>0&&!blast.craters["7,0"]);
+assert(terrain(30,0,blast)<terrain(30,0));
 assert.equal(terrain(228,0,blast),terrain(228,0));
 assert(blast.debris.filter(d=>d.kind===2).length<=5);
 const walls=Object.keys(blast.broken).filter(k=>k.includes(':wall')).map(k=>building(...k.split(':')[0].split(',').map(Number)));
 const distance=b=>Math.hypot(Math.max(0,Math.abs(b.x)-b.w),Math.max(0,Math.abs(b.z)-b.w));
-assert(walls.some(b=>distance(b)>245));
-assert(walls.every(b=>distance(b)<=10*Math.cbrt(20)*10));
+assert(walls.some(b=>distance(b)<38));
+assert(walls.every(b=>distance(b)<=38));
 const off=world(),user=off.players.a=player('a',{});spawn(user,0,0,off);off.rules.destruction=0;user.bag['衝撃波']=1;attack(off,user,'衝撃波');
 assert.equal(Object.keys(off.broken).length+Object.keys(off.craters).length+off.debris.length,0);
 for(const enabled of [0,1]){
@@ -43,3 +43,15 @@ for(const enabled of [0,1]){
  assert.equal(holes,!!enabled);
 }
 console.log('PASS shockwave excavation ratio',ratio,'and pistol wall damage with destruction on/off');
+for(const move of ['稲妻','直線光線','天衝砲'])for(const enabled of [0,1]){
+ const s=world(),b=building(-3,-2),p=s.players.a=player('a',{});
+ spawn(p,b.x-b.w-8,b.z,s);p.yaw=Math.PI/2;p.bag[move]=1;s.rules.destruction=enabled;
+ const targets=[45,95].map(dx=>{
+  const q=s.players[dx]=player(String(dx),{});spawn(q,p.x+dx,b.z,s);q.y=p.y;return q
+ });
+ attack(s,p,move);
+ assert(s.beams[0].ex>p.x+95,move);
+ assert(targets.every(q=>q.hp<200)&&targets[0].hp===targets[1].hp,move);
+ assert.equal(Object.keys(s.cuts).length+Object.keys(s.broken).length>0,!!enabled);
+}
+console.log('PASS piercing through structures and two targets with destruction on/off');
