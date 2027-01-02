@@ -6,7 +6,7 @@ import {createSFX} from './sfx.js'
 import {MAX_MODEL,inspectModel} from './model-format.mjs'
 import {setModelFetcher,parseModel,dropModel,presetNames,preloadPreset} from './imported-avatar.js'
 import {createVoice} from './voice.js'
-import {initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,weapons,terrain,zone} from './sim.mjs'
+import {MAX_HP,initial,spawn,player,attack,tick,block,clamp,dist,cube,powers,weapons,terrain,zone} from './sim.mjs'
 import {draw} from './render.js'
 const $=id=>document.getElementById(id),on=(id,fn)=>$(id).onclick=fn,panel=$('panel'),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const inputCadence=new InputCadence();
@@ -140,8 +140,8 @@ if(started&&s.players[id]?.dash){const d=s.players[id].dash;yaw=Math.atan2(d.x,-
 if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled,motionStrength,Math.max(0,(performance.now()-receivedAt)/1000))}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
 if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?wait.toFixed(1)+'秒':'突進'
-$('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/100'
-$('hp').value=p.hp;$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
+$('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/'+MAX_HP
+$('hp').max=MAX_HP;$('hp').value=p.hp;$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
 }if(k!==bag){bag=k;updatePowerButtons(p)}
 if(castUI){let t=abilities[castUI.power].charge,f=t?Math.min(1,(performance.now()-castUI.at)/(t*1000)):0;castUI.button.style.setProperty('--charge',Math.round(f*100)+'%');$('aim').classList.toggle('charged',f>=1)}else $('aim').classList.remove('charged');
 try{sfx.update(s,p,yaw,dt)}catch(e){console.warn("audio update",e)}

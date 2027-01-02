@@ -24,7 +24,7 @@ export function blastStrength(e,p){
 }
 export class CameraMotion {
  constructor(){this.reset()}
- reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.side=0;this.clock=0;this.lean=0;this.brake=0;this.land=0;this.landV=0;this.fov=0;this.seen=new Map()}
+ reset(){this.id=null;this.prev=null;this.phase=0;this.amp=0;this.trauma=0;this.side=0;this.clock=0;this.lean=0;this.acceleration=0;this.brake=0;this.land=0;this.landV=0;this.fov=0;this.seen=new Map()}
  update(p,fx,dt,ground,worldTime,enabled,viewYaw=p?.yaw||0,lookStrength=1,moveSpeed=16){
   const valid=p?.id&&!p.dead&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
   if(!enabled||!valid){this.reset();return ZERO}
@@ -45,9 +45,10 @@ export class CameraMotion {
   if(moving&&v>.12)this.phase=(this.phase+TAU*(.65+1.25*ratio)*dt) % TAU;
   const lateral=clamp((vx*Math.cos(viewYaw)+vz*Math.sin(viewYaw))/Math.max(2,moveSpeed),-1,1);
   const turn=Math.atan2(Math.sin(viewYaw-last.yaw),Math.cos(viewYaw-last.yaw));
-  this.lean=smooth(this.lean,clamp(-lateral*1.65-turn/Math.max(.012,dt)*.22,-2.7,2.7),dt,11);
+  this.lean=smooth(this.lean,clamp(-lateral*.85-turn/Math.max(.012,dt)*.13,-1.6,1.6),dt,11);
   const speedChange=worldTime>last.time?clamp((v-last.v)/Math.max(.02,worldTime-last.time),-30,30):0;
-  this.brake=smooth(this.brake,speedChange*.034,dt,8);
+  if(worldTime>last.time)this.acceleration=speedChange;
+  this.brake=smooth(this.brake,(this.acceleration||0)*.014,dt,8);
   if(!last.grounded&&grounded&&last.vy<-1.3){this.landV-=clamp(-last.vy*.32,.55,3.2);impulse=Math.max(impulse,clamp(-last.vy*.035,.08,.65))}
   // Damped spring: a single soft downward dip and rebound after landing.
   for(let remaining=dt;remaining>0;){let t=Math.min(remaining,1/120);this.landV+=(-105*this.land-18*this.landV)*t;this.land=clamp(this.land+this.landV*t,-.19,.12);remaining-=t}
@@ -67,12 +68,19 @@ export class CameraMotion {
   const j=this.trauma**1.5,t=this.clock,a=this.amp,f=this.phase,k=clamp(lookStrength,0,1.5);
   this.prev=snapshot;
   return {
-   x:k*(Math.sin(f)*a*.035+this.side*.05+Math.sin(t*47)*j*.043),
-   y:k*(-Math.cos(2*f)*a*.036+this.land+(Math.cos(t*41)+.3*Math.cos(t*73))*j*.055),
-   pitch:k*(Math.sin(2*f)*a*.48+this.brake+this.land*6+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.5)*deg,
-   yaw:k*(Math.sin(f)*a*.28+Math.cos(t*35)*j*2.6)*deg,
-   roll:k*(Math.sin(f)*a*.85+this.lean+this.side*2.7+(Math.sin(t*44)+.3*Math.cos(t*83))*j*2.8)*deg,
-   fov:k*this.fov,walk:Math.sin(f)*a
+   x:k*(Math.sin(f)*a*.018+this.side*.05+Math.sin(t*47)*j*.043),
+   y:k*(-Math.cos(2*f)*a*.024+this.land+(Math.cos(t*41)+.3*Math.cos(t*73))*j*.055),
+   pitch:k*(Math.sin(2*f)*a*.21+this.brake+this.land*6+(Math.sin(t*39)+.32*Math.sin(t*75))*j*3.5)*deg,
+   yaw:k*(Math.sin(f)*a*.09+Math.cos(t*35)*j*2.6)*deg,
+   roll:k*(Math.sin(f)*a*.36+this.lean+this.side*2.7+(Math.sin(t*44)+.3*Math.cos(t*83))*j*2.8)*deg,
+   fov:k*this.fov,walk:Math.sin(f)*a,step:Math.cos(f)*a
   }
  }
+}
+
+// Clamp instead of returning to the last snapshot during a brief network stall.
+export function cameraLead(p,age){
+ if(p.freeze||p.grabbedBy||p.dead||!Number.isFinite(age))return 0;
+ const speed=Math.hypot(p.vx||0,p.vz||0,p.vy||0);
+ return Math.min(Math.max(0,age),.078,6/Math.max(1,speed));
 }

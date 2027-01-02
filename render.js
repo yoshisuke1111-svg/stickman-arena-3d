@@ -1,3 +1,4 @@
+import {cameraLead} from './camera-motion.mjs'
 import {GROUND_SEGMENTS,terrainTileIndex,damageTileIndex,tileAreaStamp,uploadUsedInstances,visualLead,AdaptiveResolution} from './visual-performance.mjs'
 import {cubeReward,abilities} from './abilities.mjs'
 import {attachImported,animateImported,showOnlyArms} from './imported-avatar.js'
@@ -40,8 +41,14 @@ paintGround(null)
 const detailSize=mobile?144:240,detailGeo=new T.PlaneGeometry(detailSize,detailSize,detailSize/2,detailSize/2);detailGeo.rotateX(-Math.PI/2);
 const detailTex=groundTex.clone();detailTex.repeat.set(37,37);const detailMat=new T.MeshStandardMaterial({vertexColors:true,map:detailTex,roughness:1});const detailGround=new T.Mesh(detailGeo,detailMat);detailGround.receiveShadow=true;scene.add(detailGround);let detailKey='',detailBounds={value:new T.Vector4(-1000,-1000,-999,-999)},detailColors=new Float32Array(detailGeo.attributes.position.count*3);
 groundMat.onBeforeCompile=shader=>{shader.uniforms.detailBounds=detailBounds;shader.vertexShader='varying vec2 groundXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ngroundXZ=position.xz;');shader.fragmentShader='uniform vec4 detailBounds; varying vec2 groundXZ;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(groundXZ.x>detailBounds.x && groundXZ.y>detailBounds.y && groundXZ.x<detailBounds.z && groundXZ.y<detailBounds.w)discard;')};
-function detailTerrain(p,s){let x0=Math.round(p.x/24)*24,z0=Math.round(p.z/24)*24,local=localTerrainStamp(x0-detailSize/2,z0-detailSize/2,x0+detailSize/2,z0+detailSize/2),key=[x0,z0,s.rules.snow,local].join('|');if(key===detailKey)return;detailKey=key;detailGround.position.set(x0,0,z0);detailBounds.value.set(x0-detailSize/2,z0-detailSize/2,x0+detailSize/2,z0+detailSize/2);let a=detailGeo.attributes.position,c=new T.Color();
-for(let i=0;i<a.count;i++){let x=x0+a.getX(i),z=z0+a.getZ(i),h=terrain(x,z,s),base=terrain(x,z),biome=zone(x,z);a.setY(i,h-.038);c.set(Math.abs(base-h)>.05?0x66503b:s.rules.snow&&biome!=='lake'?0xe3e9ed:biome==='city'?0x9ba9ba:biome==='lake'?0x537c99:h>550?0xd7e6ee:biome==='mountain'?0x7a8e91:0x94af9d);c.multiplyScalar(.91+hash(Math.floor(x/4),Math.floor(z/4),2)*.15);detailColors.set([c.r,c.g,c.b],i*3)}
+let flatDetail=false;
+function detailTerrain(p,s){let x0=Math.round(p.x/24)*24,z0=Math.round(p.z/24)*24,local=localTerrainStamp(x0-detailSize/2,z0-detailSize/2,x0+detailSize/2,z0+detailSize/2),key=[x0,z0,s.rules.snow,local].join('|');if(key===detailKey)return;detailKey=key;detailGround.position.set(x0,0,z0);detailBounds.value.set(x0-detailSize/2,z0-detailSize/2,x0+detailSize/2,z0+detailSize/2);// The city centre is level. Reuse its detailed mesh until snow or terrain changes.
+const flat=!local&&Math.hypot(x0,z0)+detailSize*.708+35<950;
+const flatKey=flat?'city'+s.rules.snow:null;
+if(flatKey&&flatDetail===flatKey)return;
+flatDetail=flatKey;
+let a=detailGeo.attributes.position,c=new T.Color();
+for(let i=0;i<a.count;i++){let x=x0+a.getX(i),z=z0+a.getZ(i),base=flat?0:terrain(x,z),h=local?terrain(x,z,s):base,biome=flat?"city":zone(x,z);a.setY(i,h-.038);c.set(Math.abs(base-h)>.05?0x66503b:s.rules.snow&&biome!=='lake'?0xe3e9ed:biome==='city'?0x9ba9ba:biome==='lake'?0x537c99:h>550?0xd7e6ee:biome==='mountain'?0x7a8e91:0x94af9d);c.multiplyScalar(.91+hash(Math.floor(x/4),Math.floor(z/4),2)*.15);c.toArray(detailColors,i*3)}
 a.needsUpdate=true;if(!detailGeo.attributes.color)detailGeo.setAttribute('color',new T.BufferAttribute(detailColors,3));else detailGeo.attributes.color.needsUpdate=true;detailGeo.computeVertexNormals();detailGeo.computeBoundingSphere()}
 const roadMat=new T.MeshStandardMaterial({map:street,roughness:.96}),cutRoads=new Map(),roads=new T.InstancedMesh(box,roadMat,1200);scene.add(roads);roads.count=0;roads.frustumCulled=false;roads.receiveShadow=true
 const lake=mesh(scene,new T.MeshPhongMaterial({color:0x5c9fca,transparent:true,opacity:.7,shininess:90}),-1100,-.15,-1920,1520,.1,1210,new T.CylinderGeometry(.5,.5,1,80))
@@ -283,7 +290,7 @@ function proxy(a,look,fp,q,walk,hit,pitch){
   }
   a.proxy={root,bones,body,parts}
  }
- let m=a.proxy;m.root.visible=true;m.root.scale.setScalar(look.height||1);m.body.visible=!fp;for(let part of m.parts)part.visible=!fp;for(let o of Object.values(m.bones))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,true);poseLimbs(m,a.root,q,walk,hit,fp,pitch);return m
+ let m=a.proxy;m.root.visible=true;m.root.scale.setScalar(look.height||1);m.body.visible=!fp;for(let part of m.parts)part.visible=!fp;for(let o of Object.values(m.bones))o.bone.quaternion.copy(o.rest);m.root.updateWorldMatrix(true,false);poseLimbs(m,a.root,q,walk,hit,fp,pitch);return m
 }
 function weaponVisual(a,q,s){const guns=['拳銃','連射銃','散弾銃'];if(!a.weaponVisual){let root=group(a.root);root.position.set(.34,1.23,.27);let body=mesh(root,0x363b40,0,.03,.08,.10,.11,.30),grip=mesh(root,0x2e3235,0,-.08,-.01,.08,.18,.085);grip.rotation.x=-.16;let barrel=mesh(root,0x43474a,0,.03,.29,.06,.06,.2);let flash=mesh(root,0xffe6ab,0,.03,.43,.13,.13,.24,ball);a.weaponVisual={root,body,barrel,flash}}
 let g=a.weaponVisual,long=q.weapon!=='拳銃',show=guns.includes(q.weapon)&&q.weaponUntil>s.time&&!q.castPower&&!(abilities[q.act]&&q.anim>.015);g.root.visible=show;g.body.visible=g.barrel.visible=show;g.root.children.forEach(m=>m.visible=show);if(!show)return;g.root.position.set(.34,1.15+(q.look.height||1)*.08,.27);g.root.rotation.x=(q.pitch||0);g.body.scale.z=long?.43:.25;g.barrel.position.z=long?.40:.25;g.barrel.scale.z=long?.27:.12;g.flash.position.z=long?.55:.34;g.flash.visible=guns.includes(q.act)&&q.anim>.30}
@@ -303,11 +310,19 @@ sky.set(p.y< -450?0x26303b:s.rules.night?0x19203f:0xb7c7d0);scene.fog.color.copy
 const realFP=!!(firstPerson&&!edit&&!title&&p.id&&!p.dead);
 // Short, bounded visual extrapolation smooths the 15Hz network snapshots without changing physics.
 if(!edit&&!title){let location=new T.Vector3(p.x,p.y,p.z);
- if(realFP&&!p.dash&&!p.impact&&!p.freeze&&!p.stun&&!p.grabbedBy&&snapshotAge<.18){
-  let ahead=Math.min(.062,Math.max(0,snapshotAge)),x=p.x+(p.vx||0)*ahead,z=p.z+(p.vz||0)*ahead;
-  if(!block(s,x,z,p.y+.75)&&Math.abs(floorAt(s,x,z,p.y)-floorAt(s,p.x,p.z,p.y))<.4){location.x=x;location.z=z}
+ const ahead=cameraLead(p,snapshotAge);
+ if(ahead>0){
+  const vx=p.vx||0,vz=p.vz||0,vy=p.vy||0,steps=Math.max(1,Math.ceil(Math.hypot(vx,vz)*ahead/.45));
+  for(let k=1;k<=steps;k++){
+   const t=ahead*k/steps,x=p.x+vx*t,z=p.z+vz*t;
+   const y=p.y+vy*t-(p.air&&!p.dash&&!p.fly?.5*s.rules.gravity*t*t:0);
+   if(block(s,x,z,y+.75)||block(s,x,z,y+1.45))break;
+   const floor=floorAt(s,x,z,p.y);
+   if(floor>y+.38)break;
+   location.set(x,Math.max(floor,y),z);
+  }
  }
- if(!camPose||camPose.distanceTo(location)>18)camPose=location;else camPose.lerp(location,1-Math.exp(-dt*(p.dash||p.impact?40:realFP?29:23)))
+ if(!camPose||camPose.distanceTo(location)>18)camPose=location;else camPose.lerp(location,1-Math.exp(-dt*(p.dash||p.impact?25:realFP?26:22)))
 }
 const motion=cameraMotion.update(p,s.fx,dt,realFP?floorAt(s,p.x,p.z,p.y):0,s.time,realFP,yaw,shakeEnabled?motionStrength:0,s.rules.speed);
 const desiredFov=64+(realFP?motion.fov:0);if(Math.abs(cam.fov-desiredFov)>.045){cam.fov=desiredFov;cam.updateProjectionMatrix()}
@@ -320,7 +335,7 @@ let ax=((q.vx||0)-(a.prevVX??q.vx??0)),az=((q.vz||0)-(a.prevVZ??q.vz??0));a.prev
 if(q.anim>(a.netAnim||0)+.025||q.act!==a.netAct||q.combo!==a.netCombo)a.animTime=q.anim||0;else a.animTime=Math.max(0,(a.animTime||0)-dt);
 a.netAnim=q.anim||0;a.netAct=q.act;a.netCombo=q.combo;
 let phase=clamp01(1-(a.animTime||0)/(q.animDuration||.38)),hit=a.animTime>0?Math.sin(Math.PI*phase)**.75:0;
-let poseQ={...q,anim:a.animTime,actionPhase:phase,poseDt:Math.min(.09,(a.poseElapsed||0)+dt),motionLean:a.motionLean,castProgress:q.castPower?Math.min(1,(s.time-q.castStart)/(abilities[q.castPower]?.charge||.2)):0,weaponUntil:q.weaponUntil>s.time?q.weaponUntil:0};
+let poseQ={...q,step:selfFP?motion.step||0:0,breath:selfFP?.009*Math.sin(cameraMotion.clock*2.4):0,anim:a.animTime,actionPhase:phase,poseDt:Math.min(.09,(a.poseElapsed||0)+dt),motionLean:a.motionLean,castProgress:q.castPower?Math.min(1,(s.time-q.castStart)/(abilities[q.castPower]?.charge||.2)):0,weaponUntil:q.weaponUntil>s.time?q.weaponUntil:0};
 let poseInterval=q.id===id?0:remoteDist>48?.14:remoteDist>24?.075:q.bot?.045:.04;a.poseElapsed=(a.poseElapsed||0)+dt;let poseNow=a.poseElapsed>=poseInterval||!a.posed;if(poseNow){a.poseElapsed=0;a.posed=true}
 
 g.rotation.x=q.grabbedBy?-.65:q.stun?-.72*Math.min(1,Math.hypot(q.vx,q.vz)/35):q.pose==='寝る'?1.57:q.move>6?.16:0;g.rotation.y=q.anim&&q.act==='殴る'?Math.sin(hit)*.32:0;g.rotation.z=q.stun?Math.sin(s.time*9)*.25:0
@@ -333,11 +348,11 @@ if(!a.imported){if(poseNow||!a.proxy)proxy(a,q.look,selfFP,poseQ,walk,hit,selfFP
 weaponVisual(a,q,s);if((q.castPower&&abilities[q.castPower]?.charge||abilities[q.act]&&a.animTime>0&&phase<.25)&&(a.imported||a.proxy)?.bones.rightHand){if(!a.castOrb){let mat=new T.MeshBasicMaterial({color:0xb9e5ff,transparent:true,opacity:.84});a.castOrb=mesh(root,mat,0,1,0,.14,.14,.14,ball)}let name=q.castPower||q.act,meta=abilities[name],progress=q.castPower?Math.max(0,Math.min(1,(s.time-q.castStart)/(meta.charge||1))):Math.max(0,1-phase*4);a.castOrb.visible=progress>.08;a.castOrb.material.color.set(meta.fxColor||meta.color);let model=a.imported||a.proxy,hand=model.bones.rightHand.bone.getWorldPosition(new T.Vector3());if(meta.gesture==='combine'&&model.bones.leftHand)hand.lerp(model.bones.leftHand.bone.getWorldPosition(new T.Vector3()),.5);a.castOrb.position.copy(root.worldToLocal(hand));a.castOrb.scale.setScalar(.10+progress*(meta.gesture==='combine'?.24:.15))}else if(a.castOrb)a.castOrb.visible=false;if(selfFP&&a.weaponVisual?.root.visible&&(a.imported||a.proxy)?.bones.rightHand){a.weaponVisual.root.position.copy(root.worldToLocal((a.imported||a.proxy).bones.rightHand.bone.getWorldPosition(new T.Vector3())));a.weaponVisual.root.rotation.x=pitch}if(a.elbows){a.elbows[0].rotation.x=q.guard?-1.4:q.holding?-1.0:Math.max(0,-walk)*.9;a.elbows[1].rotation.x=q.guard?-1.4:q.anim&&q.act==='殴る'?-.28:Math.max(0,walk)*.9;a.knees[0].rotation.x=q.pose==='座る'?1.4:Math.max(0,walk)*.8;a.knees[1].rotation.x=q.pose==='座る'?1.4:Math.max(0,-walk)*.8}if(q.holding){arms[0].rotation.x=arms[1].rotation.x=-1.4}if(!a.shield){a.shield=mesh(root,shieldMat,0,.95,0,2.5,2.5,2.5,ball)}a.shield.visible=!!q.shield;tail.rotation.x=.08+Math.sin(s.time*3)*.035+Math.abs(walk)*.35+(q.impact?Math.min(1.2,Math.hypot(q.vx,q.vz)*.01):0);if(tail.userData.cloth)tail.userData.cloth.rotation.x=-walk*.24;mouth.scale.y=.014+.038*(q.talk||0);for(let e of a.eyes)e.scale.y=(s.time+q.id.length)%4.8<.10?.08:1}
 if(edit){if(previewKey!==JSON.stringify(edit)){if(preview)scene.remove(preview.root);preview=avatar(edit);previewKey=preview.key}
 attachImported(preview,edit.model||'preset:'+(edit.preset??1),!!renderer.isWebGLRenderer);if(preview.imported)preview.imported.root.scale.setScalar(edit.height||1);preview.g.visible=false;preview.root.visible=true;preview.root.position.set(0,0,0);preview.root.rotation.y=.12+.32*Math.sin(performance.now()/1400);cam.position.set(0,.95,2.65);cam.lookAt(0,1,0);cam.setViewOffset(vw,vh,-vw*.23,0,vw,vh)}
-else if(title){camPose=null;if(preview)preview.root.visible=false;cam.clearViewOffset();cam.position.set(-3.8,4.8,-21);cam.lookAt(7,7,120)}
-else{if(preview)preview.root.visible=false;cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=cameraDistance,cp=Math.cos(pitch);
+else if(title){camPose=null;if(preview)preview.root.visible=false;if(cam.view?.enabled)cam.clearViewOffset();cam.position.set(-3.8,4.8,-21);cam.lookAt(7,7,120)}
+else{if(preview)preview.root.visible=false;if(cam.view?.enabled)cam.clearViewOffset();let x=Math.sin(yaw),z=-Math.cos(yaw),l=cameraDistance,cp=Math.cos(pitch);
 if(realFP){let eye=1.56*(p.look?.height||1);cam.position.set(camPose.x,camPose.y+eye,camPose.z);cam.lookAt(camPose.x+x*cp*10,camPose.y+eye-Math.sin(pitch)*10,camPose.z+z*cp*10)}
 else{for(let k=.4;k<l;k+=.25){let b=block(s,p.x-x*k,p.z-z*k,p.y+1.4+pitch*k);if(b){l=k-.2;break}}let offset=Math.min(.48,l*.12);cam.position.set(camPose.x-x*cp*l-z*offset,camPose.y+1.24+Math.sin(pitch)*l,camPose.z-z*cp*l+x*offset);cam.lookAt(camPose.x+x*cp*28,camPose.y+1.24-Math.sin(pitch)*28,camPose.z+z*cp*28);if(l<1&&people[id])people[id].root.visible=false}}
 // Keep the player's real aim unchanged; shake only the rendered first-person camera.
 if(realFP&&shakeEnabled){cam.translateX(motion.x);cam.translateY(motion.y);cam.rotateX(motion.pitch);cam.rotateY(motion.yaw);cam.rotateZ(motion.roll)}
 battleVfx.update(s,p,dt,renderer.domElement.height);
-if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-100%);font-size:12px;white-space:nowrap;background:#10223d99;padding:3px 6px;border-radius:4px';document.getElementById('gameStage').append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=new T.Vector3(q.x,q.y+2*q.look.height,q.z).project(cam);if(pt.z>1||pt.z< -1)continue;if(Math.abs(pt.x)>1.15||Math.abs(pt.y)>1.15)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';let name=q.look.name+'  '+Math.round(q.hp)+' HP';if(node.textContent!==name)node.textContent=name}}
+if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.updateMatrixWorld();for(let a of Object.values(people)){let node=a.label;if(!node){node=a.label=document.createElement('div');node.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-100%);font-size:12px;white-space:nowrap;background:#10223d99;padding:3px 6px;border-radius:4px';document.getElementById('gameStage').append(node)}let q=s.players[a.pid];node.hidden=true;if(!q||edit||q.id===id||q.dead||dist(p,q)>110)continue;let pt=a.root.position.clone();pt.y+=2*q.look.height;pt.project(cam);if(pt.z>1||pt.z< -1)continue;if(Math.abs(pt.x)>1.15||Math.abs(pt.y)>1.15)continue;node.hidden=false;node.style.left=(pt.x+1)*50+'%';node.style.top=(1-pt.y)*50+'%';let name=q.look.name+'  '+Math.round(q.hp)+' HP';if(node.textContent!==name)node.textContent=name}}

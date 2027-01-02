@@ -1,5 +1,5 @@
 // Lightweight server-side opponents. Every action uses the same movement, attacks and inventory as players.
-import {player,spawn,cube,terrain,block,treeAt,visible,attack,startCast,cancelCast,clamp,dist,dropRubble} from './sim.mjs'
+import {MAX_HP,player,spawn,cube,terrain,block,treeAt,visible,attack,startCast,cancelCast,clamp,dist,dropRubble} from './sim.mjs'
 import {rubbleAt} from './rubble.mjs'
 import {abilities} from './abilities.mjs'
 export const MAX_BOTS=6
@@ -65,13 +65,13 @@ export function stepBots(s,inputs,dt){
   if(m.cast){if(!p.cast){m.cast=null}else if(s.time>=m.cast.until){if(seen||['回復','障壁','飛行','浮遊結界','修復','瞬間移動'].includes(m.cast.power)){p.yaw=u.yaw;p.pitch=u.pitch;attack(s,p,m.cast.power)}else cancelCast(p);m.cast=null;m.fire=s.time+rand(1,1.6);m.abilityAt=s.time+rand(4.5,7.0)*(1.2-skill*.4)}continue}
   if(s.time<m.fire||p.cool>0||u.guard)continue
   let a=null;
-  if(p.hp<38&&p.bag['回復']&&s.time>m.abilityAt)a='回復';
+  if(p.hp<MAX_HP*.38&&p.bag['回復']&&s.time>m.abilityAt)a='回復';
   else if(!looting&&seen&&s.rules.pvp&&Math.abs(wrap(facing-u.yaw))<.58){
    if(p.holding||p.heldRubble)a='投げ';else if(d<2.1)a=Math.random()<.13?'投げ':Math.random()<.32?'蹴る':'殴る';
    else if(d>5&&d<34&&s.time>Math.max(m.dashAt,p.dashReady||0)&&Math.random()<.16+skill*.13){a='突進';m.dashAt=s.time+rand(9,15)}
    const choices=[...new Set(d<8?[...closePowers,...rangePowers]:rangePowers)].filter(k=>p.bag[k]&&d<(rangeLimits[k]||48));
    if(choices.length&&s.time>m.abilityAt&&Math.random()<.40+skill*.28)a=choices[Math.floor(Math.random()*choices.length)];
-   if(p.hp<56&&p.bag['障壁']&&s.time>m.abilityAt&&Math.random()<.25)a='障壁';
+   if(p.hp<MAX_HP*.56&&p.bag['障壁']&&s.time>m.abilityAt&&Math.random()<.25)a='障壁';
    if(!a&&p.bag['浮遊結界']&&q.y>p.y+4&&s.time>m.abilityAt)a='浮遊結界';
    if(!a&&p.bag['飛行']&&q.y>p.y+5&&s.time>m.abilityAt)a='飛行';
   }

@@ -20,7 +20,7 @@ for(let name of ['天衝砲','流星群','震天波','雷嵐','真空断層','�
  let cuts=Object.keys(s.cuts).length,craters=Object.keys(s.craters).length;
  if(name==='天衝砲'){assert(maxBeams>0&&beamDistance>85&&cuts>3);assert(block(s,b.x-b.w+.18,b.z,b.base+10),'upper storey remains')}
  if(name==='流星群')assert(maxShots>=5&&events.has('流星着弾')&&craters>0)
- if(name==='震天波')assert(events.has('震天波展開')&&events.has('震天衝突')&&q.hp<100&&craters>0)
+ if(name==='震天波')assert(events.has('震天波展開')&&events.has('震天衝突')&&q.hp<200&&craters>0)
  if(name==='雷嵐')assert(maxBeams>=2&&events.has('雷嵐着弾'))
  if(name==='真空断層')assert(cuts>5&&maxShots>=1)
  if(name==='星冠弾')assert(maxShots>=9&&events.has('星冠爆発'))

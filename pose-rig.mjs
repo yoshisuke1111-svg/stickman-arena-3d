@@ -97,7 +97,12 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       const base=arm.getWorldPosition(V()),sign=Math.sign(body.worldToLocal(base.clone()).x)||fallbackSign,len=base.distanceTo(fore.getWorldPosition(V()))+fore.getWorldPosition(V()).distanceTo(hand.getWorldPosition(V()));
       // Actual elbow pole is below and outside the shoulder, not a fake straight limb.
       let x=sign*.07,y=-.87,z=-sign*walk*.6+.16;
-      if(fp){x=sign*.27;y=-.19+sign*walk*.24;z=.74-sign*walk*.24}
+      if(fp){
+       const swing=sign*walk,breath=q.breath||0;
+       x=sign*(.225+.024*walk*walk)+.018*walk;
+       y=-.185+.057*swing+.032*sign*(q.step||0)+breath;
+       z=.73-.105*swing+.022*sign;
+      }
       if(q.dash){x=sign*.13;y=fp?-.39:-.70;z=fp?.32:-.32}
       if(q.air&&!q.fly&&!active&&!q.dash){x=sign*.23;y=fp?-.08:-.42;z=(fp?.73:.48)+(q.vy>0?.12:0)}
       if(q.guard||q.holding||q.heldRubble){x=-sign*.08;y=fp?.07:-.22;z=.69}
@@ -108,11 +113,19 @@ export function poseLimbs(m,body,q,walk,hit,fp=false,aimPitch=0){
       if(shoot){x=side==='right'?-.25:.38;y=-.14+(side==='right'?.13*hit:0);z=side==='right'?.90-.16*hit:.66}
       if(q.pose==='手を振る'&&side==='right'){x=.56;y=.53;z=.36+Math.sin((q.anim||0)*12)*.14}
       if(q.stun){const t=Math.min(1,q.stun*1.8);x=sign*(.34+.16*t);y=-.60+.25*t;z=.14+Math.min(.6,Math.hypot(q.vx||0,q.vz||0)*.012);if(q.air)y+=.18}
-      if(fp){const c=Math.cos(aimPitch),s=Math.sin(aimPitch),yy=y*c-z*s;z=y*s+z*c;y=yy}
+      
       // Blend pose transitions in shoulder space, preserving the two bone lengths.
       // Faster blends for punch/recoil; softer blends for running and jumping.
+      if(m.wasFP!==fp){m.armGoals={};m.wasFP=fp}
       if(q.poseDt){m.armGoals??={};let prev=m.armGoals[side],goal=V(x,y,z);if(!prev)m.armGoals[side]=prev=goal.clone();else prev.lerp(goal,1-Math.exp(-q.poseDt*(active?29:17)));x=prev.x;y=prev.y;z=prev.z}
-      const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.56,-.84,-.14),len);
+      // Apply pitch after the pose blend so vertical aim does not drag the wrists.
+      let py=-.84,pz=-.14;
+      if(fp){
+       const c=Math.cos(aimPitch),s=Math.sin(aimPitch),yy=y*c-z*s;
+       z=y*s+z*c;y=yy;
+       py=-.84*c+.14*s;pz=-.84*s-.14*c;
+      }
+      const goal=base.clone().addScaledVector(dir(x,y,z),len),pole=base.clone().addScaledVector(dir(sign*.56,py,pz),len);
       bendLimb(arm,fore,hand,goal,pole);
       if(fp||punch||ability||casting||shoot||q.guard||q.heldRubble)orientHand(m,body,side,sign,hand,actionOpen??(shoot?.24:punch?.02:q.guard?.07:q.heldRubble?.65:.10),fp?aimPitch:0,fp);
     }
