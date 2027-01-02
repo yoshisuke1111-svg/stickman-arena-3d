@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {building,crater,cube,initial,player,spawn,tick,attack,MATERIAL_POWER,DASH_COOLDOWN} from './sim.mjs';
+import {terrain,building,crater,cube,initial,player,spawn,tick,attack,MATERIAL_POWER,DASH_COOLDOWN} from './sim.mjs';
 import {addBots,stepBots} from './bots.mjs';
 assert.equal(MATERIAL_POWER,20);
 const world=()=>({...initial(),openWorld:true,craterStep:2});
@@ -18,11 +18,23 @@ assert(bot.dash);assert.deepEqual(bot.bag,{});assert.equal(bot.dashReady,s.time+
 bot.dash=null;assert.equal(attack(s,bot,'突進',q.id),false);s.time=bot.dashReady;assert(attack(s,bot,'突進',q.id));assert.deepEqual(bot.bag,{});
 console.log('PASS restored HP damage, autonomous and reusable BOT dash without cubes');
 const base=world(),blast=world(),caster=blast.players.a=player('a',{});
+const distant=blast.players.b=player('b',{});spawn(distant,0,-150,blast);
 spawn(caster,0,0,blast);caster.bag['衝撃波']=1;attack(blast,caster,'衝撃波');
 crater(base,0,0,1,1.3);
 const volume=w=>Object.values(w.craters).reduce((a,b)=>a+b,0)*w.craterStep**2;
 const ratio=volume(blast)/volume(base);
-assert(Math.abs(ratio-20)<.5);
+assert(Math.abs(ratio-2000)<30);
+assert.equal(distant.hp,200);
+assert(blast.craters["13,0"]>0&&!blast.craters["14,0"]);
+assert(terrain(132,0,blast)<terrain(132,0));
+assert.equal(terrain(228,0,blast),terrain(228,0));
+assert(blast.debris.filter(d=>d.kind===2).length<=5);
+const walls=Object.keys(blast.broken).filter(k=>k.includes(':wall')).map(k=>building(...k.split(':')[0].split(',').map(Number)));
+const distance=b=>Math.hypot(Math.max(0,Math.abs(b.x)-b.w),Math.max(0,Math.abs(b.z)-b.w));
+assert(walls.some(b=>distance(b)>245));
+assert(walls.every(b=>distance(b)<=10*Math.cbrt(20)*10));
+const off=world(),user=off.players.a=player('a',{});spawn(user,0,0,off);off.rules.destruction=0;user.bag['衝撃波']=1;attack(off,user,'衝撃波');
+assert.equal(Object.keys(off.broken).length+Object.keys(off.craters).length+off.debris.length,0);
 for(const enabled of [0,1]){
  const s=world(),b=building(-3,-2),p=s.players.a=player('a',{});
  spawn(p,b.x-b.w-8,b.z,s);p.yaw=Math.PI/2;s.rules.destruction=enabled;

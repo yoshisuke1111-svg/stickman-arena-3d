@@ -155,7 +155,8 @@ function drawRubble(s,p,dt){
   present.add(d.id);let r=rubbleDrawPose.get(d.id);
   if(!r){r={x:d.x,y:d.y,z:d.z,rx:d.rx||0,rz:d.rz||0};rubbleDrawPose.set(d.id,r)}
   for(let k of ['x','y','z','rx','rz']){let target=d[k]||0,diff=target-r[k];if(Math.abs(diff)<.008)r[k]=target;else{r[k]+=diff*a;rubbleSettled=false}}
-  if(d.structure){if(s.openWorld&&s.collapsed?.[d.structure.source]===undefined)continue;sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
+  if(d.structure&&s.openWorld&&s.collapsed?.[d.structure.source]===undefined)continue;
+  if(d.structure&&distance<(mobile?95:170)){sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
   if(d.outline?.length>=3&&distance<55&&chipIds.size<(mobile?18:40)){chipIds.add(d.id);let m=chips.get(d.id);if(!m){m=exactChip(d);chips.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);m.scale.set(d.sx,d.sy,d.sz);continue}
   let m=debrisMeshes[d.kind===4?4:d.wood?1:d.kind===2?2:d.size>1.4?3:0];
   if(m.count>=m.instanceMatrix.count)continue;

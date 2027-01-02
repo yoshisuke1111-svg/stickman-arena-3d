@@ -4,6 +4,7 @@ import {stepRubble,rebuildRubbleIndex,rubbleAt,rubbleFloor,rotateBody,rubbleMass
 export const MAX_HP=200;
 export const MATERIAL_POWER=20;
 // Radius and depth scale together so the nominal excavated volume scales with energy.
+export const MATERIAL_RADIUS=10;
 const blastScale=Math.cbrt(MATERIAL_POWER),panelScale=Math.sqrt(MATERIAL_POWER);
 export const GRID=8;
 export const powers=Object.keys(abilities)
@@ -18,7 +19,7 @@ let ridge=Math.max(0,Math.sin(x/810)*Math.cos(z/1120))*.55+Math.max(0,Math.cos((
 return smooth(900,2000,r)*(12+Math.sin(x/174)*Math.cos(z/220)*8)+smooth(2600,4700,r)*ridge*1420}
 const heightMemo=new Map(),buildingMemo=new Map(),terrainMeta=new WeakMap();
 function gridHeight(i,j){const k=(i+256)*1024+j+256;let h=heightMemo.get(k);if(h===undefined){h=rawHeight(i*24,j*24);if(heightMemo.size>230000)heightMemo.clear();heightMemo.set(k,h)}return h}
-function groundChanges(s){if(!s)return null;let m=terrainMeta.get(s);if(!m||m.revision!==s.revision||m.craters!==s.craters||m.mounds!==s.mounds){m={revision:s.revision,craters:s.craters,mounds:s.mounds,hasC:!!s.craters&&Object.keys(s.craters).length>0,hasM:!!s.mounds&&Object.keys(s.mounds).length>0};terrainMeta.set(s,m)}return m}
+function groundChanges(s){if(!s)return null;let m=terrainMeta.get(s);if(!m||m.craters!==s.craters||m.mounds!==s.mounds||m.revision!==s.revision&&(!m.hasC||!m.hasM)){m={revision:s.revision,craters:s.craters,mounds:s.mounds,hasC:!!s.craters&&Object.keys(s.craters).length>0,hasM:!!s.mounds&&Object.keys(s.mounds).length>0};terrainMeta.set(s,m)}return m}
 export function terrain(x,z,s){let i=Math.floor(x/24),j=Math.floor(z/24),u=x/24-i,v=z/24-j,h=gridHeight,height=(1-v)*((1-u)*h(i,j)+u*h(i+1,j))+v*((1-u)*h(i,j+1)+u*h(i+1,j+1))
 let changes=groundChanges(s);if(changes?.hasC){let step=s.craterStep||24,ci=Math.floor(x/step),cj=Math.floor(z/step),cu=x/step-ci,cv=z/step-cj,c=(a,b)=>s.craters[a+','+b]||0;height-=(1-cv)*((1-cu)*c(ci,cj)+cu*c(ci+1,cj))+cv*((1-cu)*c(ci,cj+1)+cu*c(ci+1,cj+1))}
 if(changes?.hasM){let step=s.craterStep||24,i=Math.floor(x/step),j=Math.floor(z/step),u=x/step-i,v=z/step-j,m=(a,b)=>s.mounds[a+','+b]||0;height+=(1-v)*((1-u)*m(i,j)+u*m(i+1,j))+v*((1-u)*m(i,j+1)+u*m(i+1,j+1))}
@@ -63,7 +64,7 @@ export function spawn(p,x=Math.floor(Math.random()*39-19)*48,z=Math.floor(Math.r
 export function player(id,look){let p={id,look,yaw:0,bag:{},weapon:'拳銃',act:'',cool:0,move:0};spawn(p);return p}
 export function initial(){return {players:{},broken:{},cuts:{},damage:{},collapsed:{},craters:{},mounds:{},taken:{},cubeCycles:{},stops:[],time:0,fx:[],debris:[],shots:[],fields:[],beams:[],volleys:[],nextObject:1,revision:0,chat:[],collapseQueue:[],storms:[],rules:{gravity:9.81,force:1,speed:16,uses:5,delay:30,respawn:3,range:50,night:0,snow:0,pvp:1,destruction:1,damage:1,capacity:POWER_CAPACITY}}}
 // Persist physical debris. Sleeping fragments are NOT erased to make room for routine hits.
-const MAX_RUBBLE=520,MAX_ACTIVE=170;
+const MAX_RUBBLE=145,MAX_ACTIVE=48;
 const activeRubble=s=>s.debris.reduce((n,d)=>n+(!d.sleep&&!d.removed),0);
 const roomFor=(s,n=1)=>s.debris.length+n<=MAX_RUBBLE+80;
 function fragment(s,x,y,z,size,vx=0,vy=0,vz=0,wood=false,shape=null,kind=0,meta=null){
@@ -158,15 +159,16 @@ function createSection(s,b,from,to,leanX,leanZ){
  return fragment(s,b.x,b.base+(from+to)*1.5,b.z,Math.max(b.w*2,h),x*.22,0,z*.22,false,[b.w*2,h,b.w*2],3,{structure:{source:b.id,from,to},rx:0,rz:0,spinX:z*omega,spinZ:-x*omega})
 }
 function advanceCollapse(s){
- for(const q of s.collapseQueue||[]){if(q.at>s.time)continue;let [i,j]=q.id.split(',').map(Number),b=building(i,j),top=s.collapsed[b.id]??Math.ceil(b.h/3);
+ let budget=3;
+ for(const q of s.collapseQueue||[]){if(q.at>s.time)continue;if(!budget--)break;let [i,j]=q.id.split(',').map(Number),b=building(i,j),top=s.collapsed[b.id]??Math.ceil(b.h/3);
   if(q.f>=top){q.done=true;continue}
   // Move all surviving upper material to ONE rigid body, retaining the
   // facade and every floor. Only remove the static representation after
   // successful allocation. Under pressure leave it intact and retry.
-  if(!roomFor(s,2)){q.at=s.time+.5;continue}
+  if(!roomFor(s,2)||q.whole&&activeRubble(s)>62){q.at=s.time+.5;continue}
   const oldLength=s.debris.length;
-  let lower=createSection(s,b,q.f,q.f+1,q.leanX||0,q.leanZ||0);
-  let upper=top>q.f+1?createSection(s,b,q.f+1,top,q.leanX||0,q.leanZ||0):true;
+  let lower=createSection(s,b,q.f,q.whole?top:q.f+1,q.leanX||0,q.leanZ||0);
+  let upper=!q.whole&&top>q.f+1?createSection(s,b,q.f+1,top,q.leanX||0,q.leanZ||0):true;
   if(!lower||!upper){s.debris.length=oldLength;q.at=s.time+.5;continue}
   s.collapsed[b.id]=q.f;s.broken[b.id+':collapse,'+q.f]=1;s.revision++;q.done=true;
   for(let d of s.debris)if(d.sleep&&Math.abs(d.x-b.x)<=b.w+1&&Math.abs(d.z-b.z)<=b.w+1&&d.y>b.base+q.f*3){d.sleep=0;d.quiet=0}
@@ -318,7 +320,7 @@ export function crater(s,x,z,r,depth){
   let a=Math.max(0,1-Math.abs(d-1.04)/.22);s.mounds[key]=Math.min(2.8,(s.mounds[key]||0)+a*Math.min(1.5,depth*.25)*(.6+hash(cx+i,cz+j)*.65))
  }
  s.revision++;for(let d of s.debris)if(Math.hypot(d.x-x,d.z-z)<radius+1){d.sleep=0;d.quiet=0}
- const count=Math.min(20,Math.max(8,Math.ceil(Math.sqrt(volume)))),chunk=Math.min(1.75,Math.max(.28,Math.cbrt(volume/Math.max(1,count))*.47));
+ const count=radius>45?4:8,chunk=Math.min(1.75,Math.max(.28,Math.cbrt(volume/Math.max(1,count))*.47));
  for(let k=0;k<count;k++){
   let a=hash(k,cx,cz)*Math.PI*2,rad=Math.sqrt(hash(k,cz,cx))*radius*.96,xx=x+Math.cos(a)*rad,zz=z+Math.sin(a)*rad,sz=chunk*(.48+hash(k,cx+1,cz)*.8);
   // Release clods near the pre-impact ground surface, not buried in the new crater.
@@ -327,6 +329,19 @@ export function crater(s,x,z,r,depth){
  // Excavation that removes foundations also removes their ability to carry load.
  for(let i=Math.floor((x-radius)/48);i<=Math.floor((x+radius)/48);i++)for(let j=Math.floor((z-radius)/48);j<=Math.floor((z+radius)/48);j++){
   let b=building(i,j);if(!b.h)continue;
+  if(radius>45){
+   // Check support across the footprint once, without spawning 32 wall bodies.
+   if(s.collapsed[b.id]===0||Math.hypot(b.x-x,b.z-z)>radius+b.w*1.42)continue;
+   let unsupported=0;
+   for(const dx of [-b.w,0,b.w])for(const dz of [-b.w,0,b.w])
+    if(b.base-terrain(b.x+dx,b.z+dz,s)>1.15)unsupported++;
+   if(unsupported>=5){
+    const q=s.collapseQueue.find(q=>q.id===b.id);
+    if(q)q.f=0;
+    else s.collapseQueue.push({id:b.id,f:0,whole:true,at:s.time+.12,leanX:(x-b.x)/radius,leanZ:(z-b.z)/radius});
+   }
+   continue
+  }
   for(let ix=0;ix<GRID;ix++)for(let iz=0;iz<GRID;iz++)for(let [use,kind] of [[ix===0||ix===GRID-1,'wallX'],[iz===0||iz===GRID-1,'wallZ']])if(use){
    let step=b.w*2/GRID,px=b.x-b.w+(ix+.5)*step,pz=b.z-b.w+(iz+.5)*step,part=piece(b,px,pz,b.base+.5,kind);if(b.base-terrain(part.px,part.pz,s)>1.15)breakAt(s,part,1,null)
   }
@@ -392,6 +407,13 @@ function bodyWallPass(s,p,x,y,z,vx,vy,vz,dash=false){
     if(normalEnergy<work||available<work){if(normalEnergy>800)damageWall(s,b,Math.min(65,normalEnergy/work*65),c);continue}
     const origin={x:c.x,y:b.kind==='slab'?b.py:c.y,z:c.z},radius=1.16+Math.min(.40,Math.sqrt(normalEnergy/180000)*.28),from=s.debris.length;
     if(breakAt(s,b,Math.min(16,normalEnergy/7000),origin,dash?radius*panelScale:radius,c.material)){
+     // Defer the surrounding shock until the dash ends so it cannot clear
+     // the next collision before it consumes momentum.
+     if(dash&&p.dash){
+      let wake=dashWakes.get(p.dash);
+      if(!wake)dashWakes.set(p.dash,wake=new Map());
+      wake.set(b.id,{...origin,r:radius*panelScale})
+     }
      available-=work;changed=true;releaseImpactPieces(s,p,from,vx,vy,vz,Math.sqrt(2*available/BODY_MASS));
     }
    }
@@ -414,18 +436,80 @@ function rubbleBodyPass(s,p,b,vx,vy,vz,dash=false){
  return {pass:true,scale:Math.sqrt(Math.max(0,energy-cost)/Math.max(1,energy))};
 }
 // Keep combat contact, knockback and incidental collision damage independent.
-function attackWall(s,b,amount,origin){damageWall(s,b,amount*MATERIAL_POWER,origin)}
-function attackTree(s,t,amount,vx,vz){chipTree(s,t,amount*MATERIAL_POWER,vx,vz)}
+// The detailed fracture budget is local. Sample the facing facade of every
+// intersected tile independently so nearby towers cannot absorb the entire blast.
+function spreadImpact(s,x,y,z,radius){
+ if(!s.rules.destruction)return;
+ const R=radius*MATERIAL_RADIUS,R2=R*R;
+ let trunks=6,remaining=14000-Object.keys(s.broken).length;
+ for(let i=Math.floor((x-R)/48);i<=Math.floor((x+R)/48)&&remaining>0;i++)
+ for(let j=Math.floor((z-R)/48);j<=Math.floor((z+R)/48)&&remaining>0;j++){
+  const b=building(i,j);
+  if(!b.h){
+   for(let k=0;k<7&&remaining>0;k++){
+    const t=tree(i,j,k);if(!t||s.broken[t.id])continue;
+    if((t.x-x)**2+(t.z-z)**2+(clamp(y,t.y,t.y+t.h)-y)**2>R2)continue;
+    if((t.x-x)**2+(t.z-z)**2>90**2||trunks--<=0||!breakTree(s,t,t.x-x,t.z-z)){s.broken[t.id]=1;s.revision++}
+    remaining--
+   }
+   continue
+  }
+  const top=s.collapsed[b.id]??Math.ceil(b.h/3);
+  if(!top||s.broken[b.id])continue;
+  const dx=x-b.x,dz=z-b.z,axis=Math.abs(dx)>Math.abs(dz),kind=axis?'wallX':'wallZ';
+  const step=b.w*2/GRID,mid=clamp(Math.floor(((axis?dz:dx)+b.w)/step),0,GRID-1);
+  const f=clamp(Math.floor((y-b.base)/3),0,top-1);
+  let changed=false;
+  for(let h=Math.max(0,f-1);h<=Math.min(top-1,f+1);h++)
+  for(let k=Math.max(0,mid-1);k<=Math.min(GRID-1,mid+1)&&remaining>0;k++){
+   const ix=axis?(dx<0?0:GRID-1):k,iz=axis?k:(dz<0?0:GRID-1);
+   const key=b.id+':'+kind+','+ix+','+iz+','+h;
+   if(s.broken[key])continue;
+   const normal=Math.abs(Math.abs(axis?dx:dz)-(b.w-.22));
+   const tangent=Math.max(0,Math.abs((axis?dz:dx)+b.w-(k+.5)*step)-step/2);
+   const vertical=Math.max(0,Math.abs(y-b.base-h*3-1.5)-1.5);
+   if(normal**2+tangent**2+vertical**2>R2)continue;
+   s.broken[key]=1;delete s.cuts[key];remaining--;changed=true
+  }
+  if(changed)s.revision++
+ }
+}
+function attackBreak(s,b,force,origin,radius,material){
+ const hit=breakAt(s,b,force,origin,radius,material);
+ if(hit)spreadImpact(s,origin.x,origin.y,origin.z,radius);
+ return hit
+}
+function attackWall(s,b,amount,origin){
+ const power=amount*MATERIAL_POWER,glass=panelMaterial(b,origin)==='glass';
+ damageWall(s,b,power,origin);
+ if(power>=(glass?18:100))spreadImpact(s,origin.x,origin.y,origin.z,glass?Math.min(.9,.35+power*.01):Math.min(3.8,.38+Math.max(1,power/20)*.52))
+}
+function attackTree(s,t,amount,vx,vz){chipTree(s,t,amount*MATERIAL_POWER,vx,vz);if(s.broken[t.id])spreadImpact(s,t.x,t.y+1,t.z,t.r)}
 function attackRubble(s,b,amount,origin,impulse){damageRubble(s,b,amount*MATERIAL_POWER,origin,impulse)}
 function attackCrater(s,x,z,r,depth){
  const h=Math.min(18,depth*blastScale);
  const radius=(r*4+2)*Math.sqrt(MATERIAL_POWER*depth/Math.max(.001,h));
- crater(s,x,z,(radius-2)/4,h)
+ if(!s.rules.destruction)return;
+ // Coarsen the height field only once, preserving existing save coordinates.
+ const step=s.craterStep||2;
+ if(step<12){
+  for(const name of ['craters','mounds']){
+   const map={};
+   for(const [key,value] of Object.entries(s[name]||{})){
+    const cell=key.split(',').map(v=>Math.round(Number(v)*step/12)).join(',');
+    map[cell]=Math.max(map[cell]||0,value)
+   }
+   s[name]=map
+  }
+  s.craterStep=12;s.revision++
+ }
+ crater(s,x,z,(radius*MATERIAL_RADIUS-2)/4,h)
 }
 function attackVolume(s,x,y,z,radius,force,limit=40){
- fractureVolume(s,x,y,z,radius*blastScale,force,Math.min(96,limit*MATERIAL_POWER),MATERIAL_POWER)
+ fractureVolume(s,x,y,z,radius*blastScale,force,Math.min(32,limit*MATERIAL_POWER),MATERIAL_POWER);
+ spreadImpact(s,x,y,z,radius*blastScale)
 }
-function smash(s,x,y,z,vx,vz,strength=1){if(!s.rules.destruction)return;let d=rubbleAt(s,x,y,z,.35);if(d)attackRubble(s,d,strength*25,{x:x-vx,y,z:z-vz},strength*3);let b=block(s,x,z,y);if(b)breakAt(s,b,strength,{x,y,z},(.38+strength*.52)*panelScale);let t=treeAt(s,x,z,y);if(t)breakTree(s,t,vx,vz)}
+function smash(s,x,y,z,vx,vz,strength=1){if(!s.rules.destruction)return;let d=rubbleAt(s,x,y,z,.35);if(d)attackRubble(s,d,strength*25,{x:x-vx,y,z:z-vz},strength*3);let b=block(s,x,z,y);if(b)attackBreak(s,b,strength,{x,y,z},(.38+strength*.52)*panelScale);let t=treeAt(s,x,z,y);if(t)attackTree(s,t,65,vx,vz)}
 const shotSpecs={合成弾:[88,6.2],斥力:[55,1.8],圧縮弾:[49,2.8],分裂弾:[45,.78],星弾:[48,1.15],扇状弾幕:[40,.88],螺旋弾幕:[37,.92],直線光線:[150,1.05],拳銃:[155,.35],連射銃:[170,.35],散弾銃:[125,.48],追尾弾:[33,.78],円環弾幕:[32,.82],星雨:[30,.95],時空斬撃:[65,1.5],氷嵐:[44,.83],真空断層:[102,3.5],星冠弾:[52,1.65]};
 function projectile(s,p,a,dx,dy,dz,phase=0,powerOverride=null){if(s.shots.length>=240)return;let n=s.nextObject=(s.nextObject||0)+1,[fast,r]=shotSpecs[a]||[110,2],power=powerOverride??(1+(p.lastCastPower===a?(p.lastCharge||0)*.45:0)),range=attackData[a][0]*(1+(power-1)*.45),offset=weapons.includes(a)?0.65:Math.min(2,r+.5);s.shots.push({id:n,owner:p.id,type:a,x:p.x+dx*offset,y:p.y+1.18+dy*offset,z:p.z+dz*offset,vx:dx*fast,vy:dy*fast,vz:dz*fast,life:range/fast,r:r*(barrageTypes.has(a)?.56+.44*power:.76+.24*power),power,hit:{},phase})}
 const barrageTypes=new Set(['星弾','扇状弾幕','螺旋弾幕','追尾弾','円環弾幕','星雨','分裂弾','氷嵐']);
@@ -447,7 +531,7 @@ if(a==='直線光線'&&s.openWorld){beamAttack(s,p,pitch);return}fan(0);
 }
 function beamAttack(s,p,pitch,type='直線光線'){
 let dx=Math.sin(p.yaw)*Math.cos(pitch),dy=-Math.sin(pitch),dz=-Math.cos(p.yaw)*Math.cos(pitch),x=p.x+dx*.8,y=p.y+1.24+dy*.8,z=p.z+dz*.8,start={x,y,z},charge=p.lastCastPower===type?(p.lastCharge||0):0,boost=1+charge*.45,range=(type==='稲妻'?105:260)*(1+charge*.2);
-for(let i=.4;i<=range;i+=.4){x=start.x+dx*i;y=start.y+dy*i;z=start.z+dz*i;let debris=rubbleAt(s,x,y,z,.12);if(debris){attackRubble(s,debris,95*boost,start,6*boost);break}let b=block(s,x,z,y);if(b){attackWall(s,b,125*boost,{x,y,z});break}let t=treeAt(s,x,z,y);if(t){breakTree(s,t,dx*10,dz*10);break}if(y<walkTerrain(x,z,s,y)+.08)break;let q=Object.values(s.players).find(q=>q!==p&&!q.dead&&Math.hypot(q.x-x,Math.max(0,Math.abs(q.y+.9-y)-.68),q.z-z)<.66);if(q){shove(s,p,q,(type==='稲妻'?27:39)*boost,8*boost,(type==='稲妻'?32:40)*boost,dx,dz);if(type==='稲妻'&&s.rules.pvp&&!q.shield)q.stun=.75;break}}
+for(let i=.4;i<=range;i+=.4){x=start.x+dx*i;y=start.y+dy*i;z=start.z+dz*i;let debris=rubbleAt(s,x,y,z,.12);if(debris){attackRubble(s,debris,95*boost,start,6*boost);break}let b=block(s,x,z,y);if(b){attackWall(s,b,125*boost,{x,y,z});break}let t=treeAt(s,x,z,y);if(t){attackTree(s,t,65,dx*10,dz*10);break}if(y<walkTerrain(x,z,s,y)+.08)break;let q=Object.values(s.players).find(q=>q!==p&&!q.dead&&Math.hypot(q.x-x,Math.max(0,Math.abs(q.y+.9-y)-.68),q.z-z)<.66);if(q){shove(s,p,q,(type==='稲妻'?27:39)*boost,8*boost,(type==='稲妻'?32:40)*boost,dx,dz);if(type==='稲妻'&&s.rules.pvp&&!q.shield)q.stun=.75;break}}
 s.beams.push({id:s.nextObject++,type,x:start.x,y:start.y,z:start.z,ex:x,ey:y,ez:z,life:.27});if(s.beams.length>16)s.beams.shift();effect(s,{x,y,z},'着弾')
 }
 // Broad, energy-limited high-tier beam. It perforates actual material rather
@@ -460,7 +544,7 @@ function heavyBeam(s,p,pitch,charge){
   let b=block(s,x,z,y);
   if(!b&&t%2.2<.56){const h=Math.hypot(dx,dz)||1;b=block(s,x-dz/h*radius*.58,z+dx/h*radius*.58,y)||block(s,x+dz/h*radius*.58,z-dx/h*radius*.58,y)}
   if(b&&!seen.has(b.key)){if(!s.rules.destruction||energy<=0)break;seen.add(b.key);energy--;
-   const contact={x:b.px,y:b.kind==='slab'?b.py:y,z:b.pz};if(!breakAt(s,b,5+charge*3,contact,(radius+1)*panelScale,panelMaterial(b,contact))&&block(s,x,z,y))break;
+   const contact={x:b.px,y:b.kind==='slab'?b.py:y,z:b.pz};if(!attackBreak(s,b,5+charge*3,contact,(radius+1)*panelScale,panelMaterial(b,contact))&&block(s,x,z,y))break;
    if(t-lastFx>14){effect(s,{x,y,z,range:radius*2},'天衝着弾');lastFx=t}
   }
   if(y<walkTerrain(x,z,s,y)+.18){if(s.rules.destruction)attackCrater(s,x,z,1.5,2.8+2*charge);effect(s,{x,y,z,range:radius*2},'天衝着弾');break}
@@ -505,10 +589,13 @@ function beginDash(s,p,preferred){
  p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE*dashScale,target:q?.id||'',travel:0,speed};p.dashReady=s.time+DASH_COOLDOWN;
  p.yaw=Math.atan2(x,-z);p.pitch=-Math.atan2(y,Math.hypot(x,z));p.act='突進';p.animDuration=.38;p.anim=.38;p.impact=0;p.vx=p.dash.x*speed;p.vz=p.dash.z*speed;p.vy=p.dash.y*speed;effect(s,p,'突進');return true
 }
-function finishDash(p,hit=false){let d=p.dash;if(!d)return;p.dash=null;p.impact=0;p.vx=d.x*(hit?0:4);p.vz=d.z*(hit?0:4);p.vy=0;p.anim=.20;p.cool=Math.max(p.cool,.18)}
+const dashWakes=new WeakMap();
+function finishDash(s,p,hit=false){let d=p.dash;if(!d)return;
+ for(const a of dashWakes.get(d)?.values()||[])spreadImpact(s,a.x,a.y,a.z,a.r);
+ dashWakes.delete(d);p.dash=null;p.impact=0;p.vx=d.x*(hit?0:4);p.vz=d.z*(hit?0:4);p.vy=0;p.anim=.20;p.cool=Math.max(p.cool,.18)}
 function advanceDash(s,p,dt){
  let d=p.dash;if(!d)return;
- if(p.stun>.08||p.grabbedBy){finishDash(p,true);return}
+ if(p.stun>.08||p.grabbedBy){finishDash(s,p,true);return}
  let q=s.players[d.target];
  // Face the selected opponent, and gently steer towards their new position.
  if(q&&!q.dead&&q.hp>0&&s.rules.pvp){let x=q.x-p.x,z=q.z-p.z,h=Math.hypot(x,z),y=clamp(q.y-p.y,-h*.8,h*.8),n=Math.hypot(x,y,z);
@@ -520,18 +607,18 @@ function advanceDash(s,p,dt){
  for(let i=0;i<steps&&p.hp>0;i++){
   const step=Math.min(d.remaining,d.speed*t);p.vx=d.x*d.speed;p.vy=d.y*d.speed;p.vz=d.z*d.speed;
   let x=clamp(p.x+d.x*step,-4999,4999),z=clamp(p.z+d.z*step,-4999,4999),y=clamp(p.y+d.y*step,-500,5000),ground=walkTerrain(x,z,s,p.y);
-  if(ground>p.y+.6&&ground>y+.15){finishDash(p,true);break}y=Math.max(y,ground);
-  let wall=bodyWallPass(s,p,x,y,z,p.vx,p.vy,p.vz,true);if(!wall.pass){finishDash(p,true);break}
+  if(ground>p.y+.6&&ground>y+.15){finishDash(s,p,true);break}y=Math.max(y,ground);
+  let wall=bodyWallPass(s,p,x,y,z,p.vx,p.vy,p.vz,true);if(!wall.pass){finishDash(s,p,true);break}
   d.speed*=wall.scale;
-  let tree=treeAt(s,x,z,y+.8);if(tree){if(s.rules.destruction&&d.speed>21){breakTree(s,tree,d.x*d.speed*.3,d.z*d.speed*.3);d.speed*=.94}if(treeAt(s,x,z,y+.8)){finishDash(p,true);break}}
+  let tree=treeAt(s,x,z,y+.8);if(tree){if(s.rules.destruction&&d.speed>21){breakTree(s,tree,d.x*d.speed*.3,d.z*d.speed*.3);d.speed*=.94}if(treeAt(s,x,z,y+.8)){finishDash(s,p,true);break}}
   let b=rubbleAt(s,x,y+.75,z,.12,.4);
-  if(b){let hit=rubbleBodyPass(s,p,b,d.x*d.speed,d.y*d.speed,d.z*d.speed,true);if(!hit.pass){finishDash(p,true);break}d.speed*=hit.scale}
-  if(d.speed<15||p.hp<=0){finishDash(p,true);break}
-  let travel=Math.hypot(x-p.x,y-p.y,z-p.z);if(travel<1e-5){finishDash(p,true);break}
+  if(b){let hit=rubbleBodyPass(s,p,b,d.x*d.speed,d.y*d.speed,d.z*d.speed,true);if(!hit.pass){finishDash(s,p,true);break}d.speed*=hit.scale}
+  if(d.speed<15||p.hp<=0){finishDash(s,p,true);break}
+  let travel=Math.hypot(x-p.x,y-p.y,z-p.z);if(travel<1e-5){finishDash(s,p,true);break}
   p.x=x;p.y=y;p.z=z;d.remaining=Math.max(0,d.remaining-step);d.travel+=travel;p.vx=d.x*d.speed;p.vy=d.y*d.speed;p.vz=d.z*d.speed;
   if(s.rules.pvp){let enemy=Object.values(s.players).find(q=>q!==p&&!q.dead&&q.hp>0&&Math.hypot(q.x-x,q.z-z)<1.6&&Math.abs(q.y-y)<1.5);
-   if(enemy){shove(s,p,enemy,64,10,23,d.x,d.z);finishDash(p,true);effect(s,p,'命中');break}}
-  if(d.remaining<1e-5){finishDash(p);break}
+   if(enemy){shove(s,p,enemy,64,10,23,d.x,d.z);finishDash(s,p,true);effect(s,p,'命中');break}}
+  if(d.remaining<1e-5){finishDash(s,p);break}
  }
 }
 export function attack(s,p,a,preferred){
@@ -616,7 +703,7 @@ function blastProjectile(s,p,a){
 function barrageImpact(s,p,a,b=null,tr=null,ground=false){
  const power=a.power||1,r=a.r||.8,strong=a.type==='星弾'||a.type==='星雨'||a.type==='氷嵐';
  if(s.rules.destruction){
-  if(b){const force=(strong?105:74)*power,material=panelMaterial(b,a);if(force>=100||material==='glass')breakAt(s,b,force/23,{x:a.x,y:a.y,z:a.z},Math.min(2.2,r*(strong?1.65:1.35))*panelScale,material);else attackWall(s,b,force,a)}
+  if(b){const force=(strong?105:74)*power,material=panelMaterial(b,a);if(force>=100||material==='glass')attackBreak(s,b,force/23,{x:a.x,y:a.y,z:a.z},Math.min(2.2,r*(strong?1.65:1.35))*panelScale,material);else attackWall(s,b,force,a)}
   if(tr)attackTree(s,tr,(strong?95:62)*power,a.vx*.10,a.vz*.10);
   if(ground&&a.type==='星雨'&&s.debris.length<430&&s.time>(s._rainDigAt||0)){s._rainDigAt=s.time+.13;attackCrater(s,a.x,a.z,.36,.65*power)}
  }
