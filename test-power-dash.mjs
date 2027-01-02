@@ -29,7 +29,7 @@ assert(blast.craters["6,0"]>0&&!blast.craters["7,0"]);
 assert(terrain(30,0,blast)<terrain(30,0));
 assert.equal(terrain(228,0,blast),terrain(228,0));
 assert(blast.debris.filter(d=>d.kind===2).length<=5);
-const walls=Object.keys(blast.broken).filter(k=>k.includes(':wall')).map(k=>building(...k.split(':')[0].split(',').map(Number)));
+const walls=Object.keys(blast.broken).filter(k=>k.includes(':wall')||k.includes(':blast,')&&blast.broken[k][0]).map(k=>building(...k.split(':')[0].split(',').map(Number)));
 const distance=b=>Math.hypot(Math.max(0,Math.abs(b.x)-b.w),Math.max(0,Math.abs(b.z)-b.w));
 assert(walls.some(b=>distance(b)<38));
 assert(walls.every(b=>distance(b)<=38));

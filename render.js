@@ -6,7 +6,7 @@ import * as T from 'three'
 import {poseLimbs} from './pose-rig.mjs'
 import {CameraMotion} from './camera-motion.mjs'
 import {CombatVFX} from './battle-vfx.js'
-import {hash,building,cube,block,dist,zone,terrain,brokenPiece,tree,caveRooms,caveAt,GRID,floorAt,piece} from './sim.mjs'
+import {hash,building,cube,block,dist,zone,terrain,emptyFloor,blastGone,brokenPiece,tree,caveRooms,caveAt,GRID,floorAt,piece} from './sim.mjs'
 import {frame} from './fracture.mjs'
 const mobile=matchMedia('(pointer:coarse)').matches||Math.min(innerWidth,innerHeight)<600;
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.05,12000)
@@ -111,7 +111,8 @@ function finishCuts(root,builder){
 }
 function emitStorey(wall,slab,b,f,s,color,offset,builder,falling=false){
  let st=b.w*2/GRID,y=b.base+f*3,dx=b.x-offset[0],dy=y-offset[1],dz=b.z-offset[2];
- const isGone=part=>falling?!!s.broken[part.key]:brokenPiece(s,b,part.ix,part.iz,f,part.kind);
+ if(emptyFloor(s,b.id,f))return;
+ const isGone=part=>falling?(!!s.broken[part.key]||blastGone(s,b,part.ix,part.iz,f,part.kind)):brokenPiece(s,b,part.ix,part.iz,f,part.kind);
  const panel=(kind,ix,iz)=>piece(b,b.x-b.w+(ix+.5)*st,b.z-b.w+(iz+.5)*st,y+1.5,kind);
  function emit(part){if(isGone(part))return;let poly=s.cuts?.[part.key];if(poly){cutGeometry(builder,part,poly,offset);return}let x=part.px-offset[0],h=part.py-offset[1],z=part.pz-offset[2];
   if(part.kind==='wallX')add(wall,x,h,z,.44,3,st,color);
@@ -124,9 +125,14 @@ function emitStorey(wall,slab,b,f,s,color,offset,builder,falling=false){
    let a=side===0?-1:1;if(kind==='wallX')add(wall,dx+a*(b.w-.22),dy+1.5,dz,.44,3,b.w*2,color);else add(wall,dx,dy+1.5,dz+a*(b.w-.22),b.w*2,3,.44,color);
   }else for(let k=0;k<GRID;k++)if(k!==door)emit(parts[k]);
  }
- let damaged=false;for(let k=0;k<GRID&&!damaged;k++)for(let j=0;j<GRID;j++){let key=b.id+':slab,'+k+','+j+','+f;if(s.broken[key]||s.cuts?.[key]||s.broken[b.id+':'+k+','+j+','+f]){damaged=true;break}}
+ let damaged=!!s.broken[b.id+':blast,'+f]?.slice(1).some(Boolean);for(let k=0;k<GRID&&!damaged;k++)for(let j=0;j<GRID;j++){let key=b.id+':slab,'+k+','+j+','+f;if(s.broken[key]||s.cuts?.[key]||s.broken[b.id+':'+k+','+j+','+f]){damaged=true;break}}
  if(!damaged)add(slab,dx,dy+2.94,dz,b.w*2,.16,b.w*2,0xd9e2ef);
  else for(let k=0;k<GRID;k++)for(let j=0;j<GRID;j++)emit(panel('slab',k,j));
+}
+function sectionMask(s,source,from,to){
+ let result='';
+ for(let f=from;f<to;f++)result+='|'+(s.broken[source+':blast,'+f]||'');
+ return result
 }
 function structureVisual(d,s){
  let {source,from,to}=d.structure,count=to-from;
@@ -136,6 +142,7 @@ function structureVisual(d,s){
  for(let f=from;f<to;f++)emitStorey(wall,slab,b,f,s,color,offset,builder,true);
  finishCuts(root,builder);
  for(let m of [wall,slab])uploadUsedInstances(m)
+ root.userData.section=d.structure;root.userData.mask=sectionMask(s,source,from,to);
  scene.add(root);return root;
 }
 function exactChip(d){
@@ -144,8 +151,17 @@ function exactChip(d){
  for(let i=0;i<poly.length;i++){let a=poly[i],b=poly[(i+1)%poly.length];tri(trans(a,-.5),trans(b,-.5),trans(b,.5));tri(trans(a,-.5),trans(b,.5),trans(a,.5))}
  let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(data,3));g.computeVertexNormals();let m=new T.Mesh(g,d.kind===4?debrisMeshes[4].material:fractureEdge);m.receiveShadow=true;m.castShadow=!mobile&&d.kind!==4;scene.add(m);return m
 }
-let previousRubble=null,rubbleSettled=false,rubbleX=Infinity,rubbleZ=Infinity;
+let sectionRevision=-1,previousRubble=null,rubbleSettled=false,rubbleX=Infinity,rubbleZ=Infinity;
 function drawRubble(s,p,dt){
+ const version=s.staticRevision??s.revision;
+ if(sectionRevision!==version){
+  sectionRevision=version;rubbleSettled=false;
+  for(const [id,m] of sections){
+   const {source,from,to}=m.userData.section;
+   if(m.userData.mask===sectionMask(s,source,from,to))continue;
+   scene.remove(m);m.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.userData.cutGeometry)o.geometry.dispose()});sections.delete(id)
+  }
+ }
  if(s.staticRevision!==undefined&&rubbleSettled&&previousRubble===s.debris&&Math.hypot(p.x-rubbleX,p.z-rubbleZ)<3)return;
  previousRubble=s.debris;rubbleSettled=true;rubbleX=p.x;rubbleZ=p.z;
  for(let m of debrisMeshes)m.count=0;

@@ -13,7 +13,7 @@ export function rotateBody(d,x,y,z){
 }
 function axes(d){return [rotateBody(d,1,0,0),rotateBody(d,0,1,0),rotateBody(d,0,0,1)]}
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-function inverse(d,x,y,z){
+export function inverse(d,x,y,z){
   const cx=Math.cos(d.rx||0),sx=Math.sin(d.rx||0),cz=Math.cos(d.rz||0),sz=Math.sin(d.rz||0);
   const b=y*cx+z*sx,c=-y*sx+z*cx;
   return [x*cz+b*sz,-x*sz+b*cz,c];
