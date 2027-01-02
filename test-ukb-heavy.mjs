@@ -1,9 +1,8 @@
-// Use 5% damage in long-running fixtures to let targets survive launch and follow-up actions.
 import assert from 'node:assert/strict'
 import {initial,player,spawn,attack,tick,building,block,startCast,powers} from './sim.mjs'
 import {abilities,POWER_CAPACITY} from './abilities.mjs'
 import {techniqueHand} from './technique-motion.mjs'
-function state(){let s=initial();s.openWorld=true;s.craterStep=2;s.rules.damage=.05;return s}
+function state(){let s=initial();s.openWorld=true;s.craterStep=2;return s}
 function add(s,id,x,z){const p=player(id,{name:id,height:1});spawn(p,x,z,s);s.players[id]=p;return p}
 function run(s,t){for(let i=0;i<t*30;i++)tick(s,{},1/30)}
 assert.equal(POWER_CAPACITY,38);assert.equal(powers.length,38)

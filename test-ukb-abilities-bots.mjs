@@ -1,4 +1,3 @@
-// Use 5% damage in long-running fixtures to let targets survive launch and follow-up actions.
 import assert from 'node:assert/strict'
 import {initial,player,spawn,attack,tick,cube,building,powers,startCast,DASH_SPEED} from './sim.mjs'
 import {addBots,stepBots} from './bots.mjs'
@@ -21,7 +20,7 @@ for(const name of ['分裂弾','地裂波','旋風','圧縮弾','雷柱','隕石
  console.log('PASS',name,[...events].join(','),'shots',maxShots,'crater cells',craters)
 }
 let seed=1146;Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
-let s=state();s.rules.damage=.05;addBots(s,6,30,'free');const bots=Object.values(s.players),keys=new Set(),casts=new Set(),dashes=new Set(),pairs=new Set();
+let s=state();addBots(s,6,30,'free');const bots=Object.values(s.players),keys=new Set(),casts=new Set(),dashes=new Set(),pairs=new Set();
 let last=performance.now(),timings=[],deb=0;
 for(let i=0;i<2400;i++){let t=performance.now(),inp={};stepBots(s,inp,1/30);tick(s,inp,1/30);timings.push(performance.now()-t);
  for(let p of bots){if(p.lastLoot)keys.add(p.id+'|'+p.lastLoot.at);if(p.lastCastPower&&abilities[p.lastCastPower]&&p.anim>.05)casts.add(p.id+'|'+p.lastCastPower);if(p.dash)dashes.add(p.id+'|'+p.dashReady);if(s.players[p.lastAttacker]?.bot)pairs.add(p.lastAttacker+'>'+p.id);assert(!p.weapon);assert(Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z))}deb=Math.max(deb,s.debris.length)}
