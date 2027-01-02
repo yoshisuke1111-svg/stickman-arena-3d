@@ -2,6 +2,7 @@ import {abilities,cubeReward,chargeFactor,POWER_CAPACITY} from './abilities.mjs'
 import {area as polygonArea,rectangle,subtract,contour,frame,materialAt,remainingRatio} from './fracture.mjs'
 import {stepRubble,rebuildRubbleIndex,rubbleAt,rubbleFloor,rotateBody,rubbleMass,extents,pointInBody} from './rubble.mjs'
 export const MAX_HP=200;
+export const ATTACK_MULTIPLIER=20;
 export const GRID=8;
 export const powers=Object.keys(abilities)
 export const weapons=['拳銃','連射銃','散弾銃']
@@ -300,7 +301,7 @@ if(p?.bot){const k=.48+.52*p.bot.difficulty/100;v*=k;up*=k;damage*=k;}
 let d=Math.hypot(dx,dz)||1,front=q.guard&&(-dx/d*Math.sin(q.yaw)+dz/d*Math.cos(q.yaw))>.35,guardFactor=front?clamp(.25+Math.abs(v)/100,.32,.78):1,f=guardFactor*s.rules.force*((p?.move||0)>18?1.25:1)
 if(q.grabbedBy){let h=s.players[q.grabbedBy];if(h)release(s,h,q);else q.grabbedBy=''}
 if(q.holding)release(s,q,s.players[q.holding]);if(q.heldRubble)dropRubble(s,q)
-Object.assign(q,{vx:dx/d*clamp(v*f,-150,150),vz:dz/d*clamp(v*f,-150,150),vy:clamp(up*f,-35,35),stun:front?.15:Math.min(2.1,.34+Math.abs(v)*.005),impact:1,fly:0,dash:null,hp:Math.max(0,q.hp-Math.round(damage*guardFactor*s.rules.damage))});q.hitDir={x:dx/d,z:dz/d,at:s.time};if(!front&&Math.abs(v)>22){q.recoverUntil=s.time+1.25;}effect(s,q,'命中')
+Object.assign(q,{vx:dx/d*clamp(v*f,-150,150),vz:dz/d*clamp(v*f,-150,150),vy:clamp(up*f,-35,35),stun:front?.15:Math.min(2.1,.34+Math.abs(v)*.005),impact:1,fly:0,dash:null,hp:Math.max(0,q.hp-Math.round(Math.round(damage*guardFactor)*ATTACK_MULTIPLIER*s.rules.damage))});q.hitDir={x:dx/d,z:dz/d,at:s.time};if(!front&&Math.abs(v)>22){q.recoverUntil=s.time+1.25;}effect(s,q,'命中')
 }
 export function crater(s,x,z,r,depth){
  if(!s.rules.destruction||Object.keys(s.craters).length>6500)return;
@@ -487,7 +488,7 @@ function beginDash(s,p,preferred){
  if(Math.hypot(x,y,z)<.01){x=Math.sin(p.yaw);z=-Math.cos(p.yaw);y=0}
  let n=Math.hypot(x,y,z)||1;cancelCast(p);if(p.heldRubble)dropRubble(s,p);if(p.holding)release(s,p,s.players[p.holding]);
  const dashScale=p.bot?.difficulty!==undefined?.60+.40*p.bot.difficulty/100:1,speed=DASH_SPEED*dashScale;
- p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE*dashScale,target:q?.id||'',travel:0,speed};p.dashReady=s.time+(p.bot?Math.max(6,14-6*p.bot.difficulty/100):DASH_COOLDOWN);
+ p.dash={x:x/n,y:y/n,z:z/n,remaining:DASH_DISTANCE*dashScale,target:q?.id||'',travel:0,speed};p.dashReady=s.time+DASH_COOLDOWN;
  p.yaw=Math.atan2(x,-z);p.pitch=-Math.atan2(y,Math.hypot(x,z));p.act='突進';p.animDuration=.38;p.anim=.38;p.impact=0;p.vx=p.dash.x*speed;p.vz=p.dash.z*speed;p.vy=p.dash.y*speed;effect(s,p,'突進');return true
 }
 function finishDash(p,hit=false){let d=p.dash;if(!d)return;p.dash=null;p.impact=0;p.vx=d.x*(hit?0:4);p.vz=d.z*(hit?0:4);p.vy=0;p.anim=.20;p.cool=Math.max(p.cool,.18)}
@@ -712,7 +713,7 @@ if(!debrisContact)for(let d of s.debris){if(d.sleep||d.removed||d.frozen||d.held
 
 if(debrisContact&&!(debrisContact.passageActor===p.id&&debrisContact.passageUntil>s.time)){let d=debrisContact,dx=p.x-d.x,dz=p.z-d.z,n=Math.hypot(dx,dz)||1,v=Math.hypot(d.vx,d.vy,d.vz);
  if(d.sleep&&!d.frozen&&p.move>2&&d.size<1.2){d.sleep=0;d.quiet=0;d.vx=-dx/n*p.move*.45;d.vz=-dz/n*p.move*.45;d.vy=.7}
- if(!d.sleep&&!d.frozen&&!d.heldBy&&v>4.5&&p.stun<.08&&!(d.thrownBy===p.id&&s.time-d.thrownAt<.6)){let relative=(d.vx-p.vx)**2+(d.vy-p.vy)**2+(d.vz-p.vz)**2;p.vx+=d.vx*.23+dx/n*Math.min(8,v*.25);p.vz+=d.vz*.23+dz/n*Math.min(8,v*.25);p.vy=Math.max(p.vy,Math.min(5,v*.1));p.stun=.26;p.impact=1;p.hp=Math.max(0,p.hp-Math.min(55,Math.max(1,Math.round(.5*70*rubbleMass(d)/(70+rubbleMass(d))*relative/190)))*s.rules.damage);p.healAt=s.time+9;p.hitDir={x:dx/n,z:dz/n,at:s.time};p.recoverUntil=s.time+.75;dropRubble(s,p);effect(s,p,'命中')}
+ if(!d.sleep&&!d.frozen&&!d.heldBy&&v>4.5&&p.stun<.08&&!(d.thrownBy===p.id&&s.time-d.thrownAt<.6)){let relative=(d.vx-p.vx)**2+(d.vy-p.vy)**2+(d.vz-p.vz)**2;p.vx+=d.vx*.23+dx/n*Math.min(8,v*.25);p.vz+=d.vz*.23+dz/n*Math.min(8,v*.25);p.vy=Math.max(p.vy,Math.min(5,v*.1));p.stun=.26;p.impact=1;p.hp=Math.max(0,p.hp-Math.min(55,Math.max(1,Math.round(.5*70*rubbleMass(d)/(70+rubbleMass(d))*relative/190)))*(d.thrownBy&&s.time-d.thrownAt<3&&d.thrownBy!==p.id?ATTACK_MULTIPLIER:1)*s.rules.damage);p.healAt=s.time+9;p.hitDir={x:dx/n,z:dz/n,at:s.time};p.recoverUntil=s.time+.75;dropRubble(s,p);effect(s,p,'命中')}
 }
 
 const i0=Math.round(p.x/48),j0=Math.round(p.z/48);

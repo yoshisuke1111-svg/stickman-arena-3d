@@ -44,7 +44,7 @@ const rangeLimits={超強打:3.8,衝撃波:32,重力波:35,氷結:25,念動力:2
 export function stepBots(s,inputs,dt){
  for(const p of Object.values(s.players)){
   if(!p.bot)continue;const skill=p.bot.difficulty/100;let m=memories.get(p)
-  if(!m){m={next:0,seen:-100,fire:s.time+rand(.7,2),yaw:p.yaw,error:0,strafe:1,goalUntil:0,pause:0,loot:null,visible:false,sightAt:0,routeAt:0,abilityAt:s.time+rand(1.5,3.5),dashAt:s.time+rand(2,5)};memories.set(p,m)}
+  if(!m){m={next:0,seen:-100,fire:s.time+rand(.7,2),yaw:p.yaw,error:0,strafe:1,goalUntil:0,pause:0,loot:null,visible:false,sightAt:0,routeAt:0,abilityAt:s.time+rand(1.5,3.5)};memories.set(p,m)}
   const u={x:0,z:0,yaw:p.yaw,pitch:p.pitch||0,near:true,mic:false,last:Date.now()};inputs[p.id]=u
   if(p.dead||p.hp<=0||p.freeze||p.stun>.08||p.grabbedBy||p.dash){if(p.cast)cancelCast(p);m.cast=null;continue}
   if(s.time>=m.next)choose(s,p,m,skill)
@@ -66,9 +66,13 @@ export function stepBots(s,inputs,dt){
   if(s.time<m.fire||p.cool>0||u.guard)continue
   let a=null;
   if(p.hp<MAX_HP*.38&&p.bag['回復']&&s.time>m.abilityAt)a='回復';
+  else if(seen&&s.rules.pvp&&!p.holding&&!p.heldRubble&&s.time>=(p.dashReady||0)&&dist(p,q)>5&&dist(p,q)<42&&Math.abs(wrap(angle(q.x-p.x,q.z-p.z)-u.yaw))<.58&&(!looting||dist(p,q)<16)){
+   const ready=rangePowers.filter(k=>p.bag[k]&&dist(p,q)<(rangeLimits[k]||48));
+   a=ready.length&&s.time>=m.abilityAt&&Math.random()<.65?ready[Math.floor(Math.random()*ready.length)]:'突進';m.loot=null
+  }
   else if(!looting&&seen&&s.rules.pvp&&Math.abs(wrap(facing-u.yaw))<.58){
    if(p.holding||p.heldRubble)a='投げ';else if(d<2.1)a=Math.random()<.13?'投げ':Math.random()<.32?'蹴る':'殴る';
-   else if(d>5&&d<34&&s.time>Math.max(m.dashAt,p.dashReady||0)&&Math.random()<.16+skill*.13){a='突進';m.dashAt=s.time+rand(9,15)}
+
    const choices=[...new Set(d<8?[...closePowers,...rangePowers]:rangePowers)].filter(k=>p.bag[k]&&d<(rangeLimits[k]||48));
    if(choices.length&&s.time>m.abilityAt&&Math.random()<.40+skill*.28)a=choices[Math.floor(Math.random()*choices.length)];
    if(p.hp<MAX_HP*.56&&p.bag['障壁']&&s.time>m.abilityAt&&Math.random()<.25)a='障壁';
