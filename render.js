@@ -167,12 +167,12 @@ function drawRubble(s,p,dt){
  for(let m of debrisMeshes)m.count=0;
  let present=new Set(),sectionIds=new Set(),chipIds=new Set(),a=1-Math.exp(-dt*22);
  for(const d of s.debris||[]){
-  if(d.removed)continue;const distance=Math.hypot(d.x-p.x,d.z-p.z);if(distance>(d.structure?1400:mobile?220:260))continue;
+  if(d.removed)continue;const distance=Math.hypot(d.x-p.x,d.z-p.z);if(distance>(d.structure?1400:mobile?250:300))continue;
   present.add(d.id);let r=rubbleDrawPose.get(d.id);
   if(!r){r={x:d.x,y:d.y,z:d.z,rx:d.rx||0,rz:d.rz||0};rubbleDrawPose.set(d.id,r)}
   for(let k of ['x','y','z','rx','rz']){let target=d[k]||0,diff=target-r[k];if(Math.abs(diff)<.008)r[k]=target;else{r[k]+=diff*a;rubbleSettled=false}}
   if(d.structure&&s.openWorld&&s.collapsed?.[d.structure.source]===undefined)continue;
-  if(d.structure&&distance<(mobile?95:170)){sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
+  if(d.structure&&distance<(mobile?110:195)){sectionIds.add(d.id);let m=sections.get(d.id);if(!m){m=structureVisual(d,s);sections.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);continue}
   if(d.outline?.length>=3&&distance<55&&chipIds.size<(mobile?18:40)){chipIds.add(d.id);let m=chips.get(d.id);if(!m){m=exactChip(d);chips.set(d.id,m)}m.position.set(r.x,r.y,r.z);m.rotation.set(r.rx,0,r.rz);m.scale.set(d.sx,d.sy,d.sz);continue}
   let m=debrisMeshes[d.kind===4?4:d.wood?1:d.kind===2?2:d.size>1.4?3:0];
   if(m.count>=m.instanceMatrix.count)continue;
@@ -208,7 +208,7 @@ function drawBatchedShot(d,lead){
  shotDummy.updateMatrix();m.setMatrixAt(m.count++,shotDummy.matrix)
 }
 function matType(x){return !!projectileMats[x]}
-function objects(s,p,dt,snapshotAge){drawRubble(s,p,dt);let active=new Set(),lead=visualLead(snapshotAge,.055);for(const m of shotBatches.values())m.count=0;for(let [kind,list] of [['shot',s.shots||[]],['field',s.fields||[]]])for(let d of list){let distance=Math.hypot(d.x-p.x,d.y-p.y,d.z-p.z);if(distance>(kind==='field'?700:mobile?530:900))continue;if(kind==='shot'&&projectileMats[d.type]){drawBatchedShot(d,lead);continue}let key=kind+d.id;active.add(key);let m=dynamicObjects.get(key);if(m&&m.userData.shotType!==d.type){scene.remove(m);dynamicObjects.delete(key);m=null}if(!m){let mat=kind==='debris'?(d.wood?woodMat:d.kind===2?earthMat:rockMat):kind==='field'?(d.type==='旋風'?vortexMat:fieldMat):d.type==='合成弾'?violetMat:d.type==='圧縮弾'?pressureMat:projectileMats[d.type]||redMat;m=mesh(scene,mat,0,0,0,1,1,1,kind==='debris'?(d.wood?box:debrisGeo):['星弾','星雨','隕石','流星群','星冠弾','氷嵐'].includes(d.type)?starGeo:ball);dynamicObjects.set(key,m);m.userData.shotType=d.type
+function objects(s,p,dt,snapshotAge){drawRubble(s,p,dt);let active=new Set(),lead=visualLead(snapshotAge,.055);for(const m of shotBatches.values())m.count=0;for(let [kind,list] of [['shot',s.shots||[]],['field',s.fields||[]]])for(let d of list){let distance=Math.hypot(d.x-p.x,d.y-p.y,d.z-p.z);if(distance>(kind==='field'?800:mobile?610:1020))continue;if(kind==='shot'&&projectileMats[d.type]){drawBatchedShot(d,lead);continue}let key=kind+d.id;active.add(key);let m=dynamicObjects.get(key);if(m&&m.userData.shotType!==d.type){scene.remove(m);dynamicObjects.delete(key);m=null}if(!m){let mat=kind==='debris'?(d.wood?woodMat:d.kind===2?earthMat:rockMat):kind==='field'?(d.type==='旋風'?vortexMat:fieldMat):d.type==='合成弾'?violetMat:d.type==='圧縮弾'?pressureMat:projectileMats[d.type]||redMat;m=mesh(scene,mat,0,0,0,1,1,1,kind==='debris'?(d.wood?box:debrisGeo):['星弾','星雨','隕石','流星群','星冠弾','氷嵐'].includes(d.type)?starGeo:ball);dynamicObjects.set(key,m);m.userData.shotType=d.type
 if(kind==='debris'){m.castShadow=true;m.receiveShadow=true}else if(!projectileMats[d.type]){let energy=energyMaterials(mat);m.add(new T.Mesh(glowGeo,energy.shell));m.add(new T.Mesh(coreGeo,energy.core));for(let i=0;i<(mobile?2:3);i++){let r=new T.Mesh(arcGeo,energy.rim);r.rotation.set(i*1.04,.6+i*.9,i*1.1);m.add(r)}
 if(d.type==='斥力'||d.type==='合成弾'){let tail=new T.Mesh(new T.ConeGeometry(.42,2.8,20,1,true),new T.MeshBasicMaterial({color:mat.color,transparent:true,opacity:.3,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide}));tail.rotation.x=-Math.PI/2;tail.position.z=-1.3;m.add(tail);m.userData.trail=true}
 if(kind==='field'){let geom=new T.BufferGeometry(),arr=new Float32Array((mobile?36:64)*3);geom.setAttribute('position',new T.BufferAttribute(arr,3));let dust=new T.Points(geom,new T.PointsMaterial({color:d.type==='旋風'?0xc2b7a7:0xb6e8ff,size:d.type==='旋風'?.14:.07,transparent:true,opacity:.8,depthWrite:false,blending:T.AdditiveBlending}));m.add(dust);m.userData.dust=dust}
@@ -251,7 +251,7 @@ function refreshVisualIndexes(s){
 let lastStampInput='',lastNearbyStamp='';
 function town(p,s){
  refreshVisualIndexes(s);
- let i=Math.round(p.x/48),j=Math.round(p.z/48),radius=mobile?7:13,cell=i+','+j+','+Math.floor(p.y/15),stampInput=[cell,stampEpoch,radius,s.rules.snow].join('/');
+ let i=Math.round(p.x/48),j=Math.round(p.z/48),radius=mobile?8:15,cell=i+','+j+','+Math.floor(p.y/15),stampInput=[cell,stampEpoch,radius,s.rules.snow].join('/');
  if(lastStampInput!==stampInput){lastStampInput=stampInput;lastNearbyStamp=[cell,s.rules.snow,tileAreaStamp(damageTiles,i-radius,j-radius,i+radius,j+radius),tileAreaStamp(terrainTiles,i-radius,j-radius,i+radius,j+radius)].join('/')}
  let key=lastNearbyStamp;
  if(renderer?.isWebGLRenderer)detailTerrain(p,s);
@@ -263,11 +263,11 @@ function town(p,s){
  let builder=cutsBuilder(),damaged=damageTiles,damagedFloors=damageFloors;
  for(let x=i-radius;x<=i+radius;x++)for(let z=j-radius;z<=j+radius;z++){let b=building(x,z),base=b.base,biome=zone(b.x,b.z),d=Math.hypot(b.x-p.x,b.z-p.z)
 if(biome==='city'&&Math.abs(base)<.01){if(terrainTiles.has(b.id))cutRoad(b,s);else add(roads,b.x,-.04,b.z,48,.06,48)}
-if(!b.h){if(d>(mobile?280:450))continue;for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x42614b)}continue}
+if(!b.h){if(d>(mobile?320:510))continue;for(let a=0;a<7;a++){let t=tree(x,z,a);if(!t||s.broken[t.id])continue;let {x:tx,z:tz,h}=t,y=terrain(tx,tz,s);add(trunk,tx,y+h*.21,tz,t.r*2,h*.42,t.r*2);for(let k=0;k<3;k++)add(trees,tx,y+h*(.47+k*.19),tz,h*(.42-k*.09),h*.45,h*(.42-k*.09),s.rules.snow?0xe2e8ec:0x42614b)}continue}
 let color=[0xd3d0c8,0xdac0a4,0xb8c3c7,0xe3ded5][Math.floor(hash(x,z,4)*4)],floors=Math.ceil(b.h/3),step=b.w*2/GRID,collapse=s.collapsed?.[b.id]??floors,top=Math.min(floors,collapse)
 if(s.broken[b.id])continue
 // detailed exterior, door and floor slabs within 110 m; distant structures are merged.
-let detail=d<(mobile?74:92)||damaged.has(b.id)&&d<(mobile?170:230);if(detail){
+let detail=d<(mobile?82:105)||damaged.has(b.id)&&d<(mobile?195:260);if(detail){
 let low=Math.max(0,Math.floor((p.y-base)/3)-5),high=Math.min(top,Math.floor((p.y-base)/3)+12);
 // Only floors with visible damage or floors near the observer need individual
 // panels. Merge every uninterrupted run of undamaged distant storeys.
@@ -345,7 +345,7 @@ const motion=cameraMotion.update(p,s.fx,dt,realFP?floorAt(s,p.x,p.z,p.y):0,s.tim
 const desiredFov=64+(realFP?motion.fov:0);if(Math.abs(cam.fov-desiredFov)>.045){cam.fov=desiredFov;cam.updateProjectionMatrix()}
 for(let k in people)if(!s.players[k]||people[k].key!==JSON.stringify(s.players[k].look)){people[k].label?.remove();scene.remove(people[k].root);delete people[k]}
 for(let q of Object.values(s.players)){let a=people[q.id]??=avatar(q.look),{root,g,legs,arms,tail,mouth}=a
-let selfFP=realFP&&q.id===id;a.pid=q.id;let remoteDist=q.id===id?0:dist(p,q);root.visible=!q.dead&&!edit&&remoteDist<150;if(!root.visible)continue;let ahead=q.id!==id&&!q.freeze&&!q.grabbedBy&&!q.dead?visualLead(snapshotAge,.055):0,tx=q.x+(q.vx||0)*ahead,ty=q.y+(q.vy||0)*ahead,tz=q.z+(q.vz||0)*ahead;
+let selfFP=realFP&&q.id===id;a.pid=q.id;let remoteDist=q.id===id?0:dist(p,q);root.visible=!q.dead&&!edit&&remoteDist<175;if(!root.visible)continue;let ahead=q.id!==id&&!q.freeze&&!q.grabbedBy&&!q.dead?visualLead(snapshotAge,.055):0,tx=q.x+(q.vx||0)*ahead,ty=q.y+(q.vy||0)*ahead,tz=q.z+(q.vz||0)*ahead;
 let delta=Math.hypot(q.x-root.position.x,q.y-root.position.y,q.z-root.position.z);if(delta>40||!a.placed){root.position.set(q.x,q.y,q.z);a.placed=true}else root.position.lerp(remotePosition.set(tx,ty,tz),1-Math.exp(-dt*30));let face=(q.move>.4&&!q.anim&&!q.guard&&!q.stun&&!q.fly)?Math.atan2(q.vx,-q.vz):q.yaw;let targetAngle=Math.PI-face,deltaAngle=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));root.rotation.y+=deltaAngle*Math.min(1,dt*13);if(selfFP){root.position.copy(camPose);root.rotation.y=Math.PI-yaw}attachImported(a,q.look.model||'preset:'+(q.look.preset??1),!!renderer.isWebGLRenderer&&!q.bot&&(q.id===id||remoteDist<(a.imported?76:55)));if(a.imported&&a.imported.root.scale.x!==(q.look.height||1))a.imported.root.scale.setScalar(q.look.height||1);if(!a.loading){a.loading=mesh(root,new T.MeshBasicMaterial({color:0x95dcff,transparent:true,opacity:.55,depthWrite:false}),0,1,0,.52,.52,.52,starGeo)}
 a.loading.visible=false;a.g.visible=false;if(a.proxy)a.proxy.root.visible=false
 let ax=((q.vx||0)-(a.prevVX??q.vx??0)),az=((q.vz||0)-(a.prevVZ??q.vz??0));a.prevVX=q.vx||0;a.prevVZ=q.vz||0;a.motionLean=(a.motionLean||0)+(Math.max(-.22,Math.min(.22,(ax*Math.cos(q.yaw)+az*Math.sin(q.yaw))*.075))-(a.motionLean||0))*Math.min(1,dt*9);let velocity=Math.min(16,Math.hypot(q.vx||0,q.vz||0)),walkSpeed=q.stun||q.fly||q.freeze||q.air||q.dash?0:velocity;a.stride=(a.stride||0)+Math.PI*2*(.65+1.25*Math.min(1,walkSpeed/16))*dt*(walkSpeed>.12?1:0);a.walkAmp=(a.walkAmp||0)+(Math.min(.85,walkSpeed*.105)-(a.walkAmp||0))*Math.min(1,dt*12);let walk=selfFP?motion.walk*.85:Math.sin(a.stride)*a.walkAmp;
@@ -376,7 +376,7 @@ if(title)for(let v of cubes)v.visible=false;renderer.render(scene,cam,s);cam.upd
 const placed=[];
 for(const a of Object.values(people)){
  const q=s.players[a.pid];
- if(!q||edit||title||q.id===id||q.dead||(q.bot&&dist(p,q)>110)){
+ if(!q||edit||title||q.id===id||q.dead||(q.bot&&dist(p,q)>130)){
   if(a.label)a.label.hidden=true;
   continue
  }

@@ -212,7 +212,6 @@ export function stepRubble(s,dt,floor,wall,onImpact,onWall){
       if(a.support){
         const tallTree=a.wood&&a.kind===1&&a.sy>3&&a.sy>Math.max(a.sx,a.sz)*2.5&&Math.abs(Math.cos(a.rx)*Math.cos(a.rz))>.38;
         if(tallTree){let h=Math.hypot(a.spinX,a.spinZ)||.001;a.spinX+=a.spinX/h*(.6+s.rules.gravity/a.sy)*t;a.spinZ+=a.spinZ/h*(.6+s.rules.gravity/a.sy)*t;a.quiet=0;continue}
-        if(a.structure&&s.time-(a.bornAt||0)>1.7&&!a.supportFractured){a.supportFractured=true;onImpact?.(a,null,3.5,{x:a.x,y:a.y-extents(a)[1],z:a.z});if(a.removed)continue}
         const damp=Math.exp(-t*7);a.spinX=(a.spinX||0)*damp;a.spinZ=(a.spinZ||0)*damp;
         if(Math.hypot(a.vx,a.vy,a.vz)<.58&&Math.abs(a.spinX)+Math.abs(a.spinZ)<1.0){a.quiet=(a.quiet||0)+t;if(a.quiet>.36){a.sleep=1;a.vx=a.vy=a.vz=a.spinX=a.spinZ=0}continue}}
       a.quiet=0;

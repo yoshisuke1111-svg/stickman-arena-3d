@@ -25,6 +25,6 @@ let last=performance.now(),timings=[],deb=0;
 for(let i=0;i<2400;i++){let t=performance.now(),inp={};stepBots(s,inp,1/30);tick(s,inp,1/30);timings.push(performance.now()-t);
  for(let p of bots){if(p.lastLoot)keys.add(p.id+'|'+p.lastLoot.at);if(p.lastCastPower&&abilities[p.lastCastPower]&&p.anim>.05)casts.add(p.id+'|'+p.lastCastPower);if(p.dash)dashes.add(p.id+'|'+p.dashReady);if(s.players[p.lastAttacker]?.bot)pairs.add(p.lastAttacker+'>'+p.id);assert(!p.weapon);assert(Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z))}deb=Math.max(deb,s.debris.length)}
 timings.sort((a,b)=>a-b);console.log('BOTs',keys.size,'actual pickups',casts.size,'different use pairs',dashes.size,'dashes',pairs.size,'fight pairs',deb,'max rubble; p95 tick ms',timings[Math.floor(timings.length*.95)].toFixed(2),'total',Math.round(performance.now()-last));
-assert(keys.size>=3);assert(casts.size>=2);assert(dashes.size>=1);assert(pairs.size>=2)
+assert(keys.size>=3);assert(casts.size>=2);assert.equal(dashes.size,0);assert(pairs.size>=2)
 for(let p of bots)assert.equal(p.bot.difficulty,30);
-console.log('PASS organic bot pickup, finite powers, autonomous dash, PvP, gunless behavior')
+console.log('PASS organic bot pickup, finite powers, player-only dash, PvP, gunless behavior')

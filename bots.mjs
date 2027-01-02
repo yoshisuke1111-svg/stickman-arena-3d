@@ -1,5 +1,5 @@
 // Lightweight server-side opponents. Every action uses the same movement, attacks and inventory as players.
-import {MAX_HP,player,spawn,cube,terrain,block,treeAt,visible,attack,startCast,cancelCast,clamp,dist,dropRubble} from './sim.mjs'
+import {MAX_HP,prepareCounter,player,spawn,cube,terrain,block,treeAt,visible,attack,startCast,cancelCast,clamp,dist,dropRubble} from './sim.mjs'
 import {rubbleAt} from './rubble.mjs'
 import {abilities} from './abilities.mjs'
 export const MAX_BOTS=6
@@ -32,10 +32,10 @@ function choose(s,p,m,skill){
  const held=countBag(p),d=q?dist(p,q):Infinity;
  // Commit to a nearby cube even when another combatant is visible. No free
  // powers: pickup and consumption are still entirely in the authoritative tick.
- if(m.loot&&(s.taken[m.loot.id]||s.time>m.lootUntil||held>=12||d<=CLOSE))m.loot=null;
- if(!m.loot&&held<8&&(!q||d>CLOSE&&!(p.bot.difficulty===100&&p.bag['合成弾']))&&(held===0||Math.random()<.55)){
+ if(m.loot&&(s.taken[m.loot.id]||s.time>m.lootUntil||held>=12||d<=CLOSE||m.lastSeen&&m.loot&&dist(p,m.loot)>7))m.loot=null;
+ if(!m.loot&&held<8&&(!m.lastSeen||q&&d>CLOSE)&&(held===0||Math.random()<.55)){
   let options=[],i0=Math.round(p.x/48),j0=Math.round(p.z/48);
-  for(let i=i0-1;i<=i0+1;i++)for(let j=j0-1;j<=j0+1;j++){let c=cube(i,j),d=dist(p,c);if(s.taken[c.id]||d>57)continue;let clear=visible(s,p,{...c,y:terrain(c.x,c.z,s)},d);
+  for(let i=i0-1;i<=i0+1;i++)for(let j=j0-1;j<=j0+1;j++){let c=cube(i,j),d=dist(p,c);if(s.taken[c.id]||d>57||q&&(d>7||dist(c,q)>=dist(p,q)))continue;let clear=visible(s,p,{...c,y:terrain(c.x,c.z,s)},d);
    if(clear||d<19)options.push({c,d:d+(clear?0:20)})}
   options.sort((a,b)=>a.d-b.d);if(options[0]){m.loot=options[0].c;m.lootUntil=s.time+5.5}
  }
@@ -63,7 +63,21 @@ export function stepBots(s,inputs,dt){
   if(!p.bot)continue;const skill=p.bot.difficulty/100;let m=memories.get(p)
   if(!m){m={next:0,seen:-100,fire:s.time+rand(.7,2),yaw:p.yaw,error:0,strafe:1,goalUntil:0,pause:0,loot:null,visible:false,sightAt:0,routeAt:0,abilityAt:s.time+rand(1.5,3.5)};memories.set(p,m)}
   const u={x:0,z:0,yaw:p.yaw,pitch:p.pitch||0,near:true,mic:false,last:Date.now()};inputs[p.id]=u
+  prepareCounter(p,null)
   if(p.dead||p.hp<=0||p.freeze||p.stun>.08||p.grabbedBy||p.dash){if(p.cast)cancelCast(p);m.cast=null;continue}
+  // Telegraph a counter only while facing an incoming player.
+  if(s.rules.pvp&&!p.cool&&!p.cast&&!p.holding&&!p.heldRubble){
+   const threat=Object.values(s.players).find(q=>{
+    if(q.bot||!q.dash||!canTarget(p,q))return false
+    const x=p.x-q.x,z=p.z-q.z,d=Math.hypot(x,z)
+    return d<6+skill*10&&Math.abs(p.y-q.y)<3&&q.dash.x*x+q.dash.z*z>d*.92&&
+      Math.abs(wrap(angle(-x,-z)-p.yaw))<.65+skill*.95&&visible(s,p,q,dist(p,q))
+   })
+   if(threat){
+    if(m.incoming!==threat.dash){m.incoming=threat.dash;m.react=s.time+.14*(1-skill)}
+    if(s.time>=m.react){prepareCounter(p,threat);u.guard=true;u.yaw=angle(threat.x-p.x,threat.z-p.z);continue}
+   }
+  }
   if(s.time>=m.next)choose(s,p,m,skill)
   let q=s.players[m.target];if(s.time>m.sightAt){m.visible=!!(q&&!q.dead&&dist(p,q)<55+skill*137&&visible(s,p,q,dist(p,q)));m.sightAt=s.time+.16}
   let seen=!!(q&&canTarget(p,q)&&m.visible&&dist(p,q)<55+skill*137)
@@ -109,11 +123,7 @@ export function stepBots(s,inputs,dt){
   }
   if((!assault&&s.time<m.fire)||p.cool>0||u.guard)continue
   let a=null;
-  if(p.hp<MAX_HP*.38&&p.bag['回復']&&s.time>m.abilityAt)a='回復';
-  else if(seen&&s.rules.pvp&&!p.holding&&!p.heldRubble&&s.time>=(p.dashReady||0)&&dist(p,q)>5&&dist(p,q)<65+skill*120&&Math.abs(wrap(angle(q.x-p.x,q.z-p.z)-u.yaw))<.58&&(!looting||dist(p,q)<16)){
-   const ready=rangePowers.filter(k=>p.bag[k]&&dist(p,q)<(rangeLimits[k]||48));
-   a=ready.length&&s.time>=m.abilityAt&&Math.random()<.65?ready[Math.floor(Math.random()*ready.length)]:'突進';m.loot=null
-  }
+  if(p.hp<=MAX_HP-30&&p.bag['回復']&&s.time>m.abilityAt)a='回復';
   else if(!looting&&seen&&s.rules.pvp&&Math.abs(wrap(facing-u.yaw))<.58){
    if(p.holding||p.heldRubble)a='投げ';else if(d<2.1)a=Math.random()<.13?'投げ':Math.random()<.32?'蹴る':'殴る';
 
@@ -126,7 +136,7 @@ export function stepBots(s,inputs,dt){
   if(a){p.yaw=u.yaw;p.pitch=u.pitch;if(p.bag[a]&&startCast(s,p,a)){
     // Telegraph a cast and give people time to dodge. Rarely full charge at level 30.
     m.cast={power:a,until:s.time+Math.max(.25,(abilities[a]?.charge||.4)*rand(.30,.7+skill*.28))};
-   }else attack(s,p,a,q?.id);m.fire=s.time+rand(.65,1.15)+(1-skill)*.75;if(a==='突進')m.fire=s.time+1.6;
+   }else attack(s,p,a,q?.id);m.fire=s.time+rand(.65,1.15)+(1-skill)*.75;
   }else m.fire=s.time+rand(.16,.55);
 
  }

@@ -13,10 +13,8 @@ for(const [move,old] of [['殴る',19],['蹴る',24],['拳銃',23],['連射銃',
 const s=world(),q=s.players.q=player('q',{});spawn(q,0,0,s);addBots(s,1,30,'enemy');
 const bot=Object.values(s.players).find(p=>p.bot);spawn(bot,0,30,s);bot.yaw=0;
 for(let i=-3;i<=3;i++)for(let j=-3;j<=3;j++)s.taken[cube(i,j).id]=60;
-const inputs={};for(let i=0;i<80&&!bot.dash;i++){stepBots(s,inputs,1/30);if(!bot.dash)tick(s,inputs,1/30)}
-assert(bot.dash);assert.deepEqual(bot.bag,{});assert.equal(bot.dashReady,s.time+DASH_COOLDOWN);
-bot.dash=null;assert.equal(attack(s,bot,'突進',q.id),false);s.time=bot.dashReady;assert(attack(s,bot,'突進',q.id));assert.deepEqual(bot.bag,{});
-console.log('PASS restored HP damage, autonomous and reusable BOT dash without cubes');
+const inputs={};for(let i=0;i<40;i++){stepBots(s,inputs,1/30);assert(!bot.dash);tick(s,inputs,1/30)}
+assert.equal(attack(s,bot,"突進",q.id),false);assert.deepEqual(bot.bag,{});assert(attack(s,q,"突進",bot.id));assert.equal(q.dashReady,s.time+DASH_COOLDOWN);
 const base=world(),blast=world(),caster=blast.players.a=player('a',{});
 const distant=blast.players.b=player('b',{});spawn(distant,0,-150,blast);
 spawn(caster,0,0,blast);caster.bag['衝撃波']=1;attack(blast,caster,'衝撃波');
@@ -55,3 +53,22 @@ for(const move of ['稲妻','直線光線','天衝砲'])for(const enabled of [0,
  assert.equal(Object.keys(s.cuts).length+Object.keys(s.broken).length>0,!!enabled);
 }
 console.log('PASS piercing through structures and two targets with destruction on/off');
+for(const [move,range] of [['斥力',220],['圧縮弾',195],['合成弾',380]]){
+ const s=world(),p=s.players.a=player('a',{});
+ spawn(p,0,0,s);p.y=400;p.bag[move]=1;attack(s,p,move);
+ const a=s.shots[0];
+ assert(Math.abs(a.life*Math.hypot(a.vx,a.vy,a.vz)-range)<.01,move)
+ if(move==='斥力'){
+  for(let i=0;i<110;i++)tick(s,{},1/30)
+  assert(s.shots.includes(a)&&Math.hypot(a.x,a.z)>200)
+ }
+}
+{
+ const s=world(),b=building(0,4);
+ crater(s,b.x,b.z,5,.2,true);
+ assert(!s.collapseQueue.some(q=>q.id===b.id));assert.equal(s.collapsed[b.id],undefined)
+ const p=s.players.a=player('a',{});spawn(p,0,0,s);
+ const bits=[3,150].map(x=>({id:x,x,y:1,z:0,size:1,sx:1,sy:1,sz:1,vx:0,vy:0,vz:0}));
+ s.debris.push(...bits);p.bag.衝撃波=1;attack(s,p,'衝撃波')
+ assert(bits[0].removed);assert(!bits[1].removed)
+}
