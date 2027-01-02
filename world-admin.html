@@ -8,18 +8,40 @@
 </div><div><section><h2>世界設定</h2><form id="settings"><div id="rules"></div><div class="row"><button class="primary" type="submit">反映</button><button type="button" id="reload">再読み込み</button></div></form></section>
 <section style="margin-top:14px"><h2>世界の保存・修復</h2><p id="info"></p><div class="row"><button id="save">端末に保存</button><button id="load">端末から復元</button></div><div class="row"><button id="export">書き出す</button><button id="import">読み込む</button><input id="file" type="file" accept=".json,application/json" hidden></div><div class="row"><button id="fix" class="danger">全体修復</button></div></section></div></div></main>
 <script>
-'use strict';const $=id=>document.getElementById(id);let key='',state=null,selected=new Set(),busy=false,timer=0;
+'use strict';const $=id=>document.getElementById(id);let state=null,selected=new Set(),busy=false,timer=0;
 const defs={gravity:['重力',2,100],force:['吹き飛ばし倍率',.1,3],speed:['移動速度',2,28],uses:['能力使用回数',1,99],delay:['キューブ再出現（秒）',1,600],respawn:['復活（秒）',1,60],range:['声の距離（m）',2,500],night:['時間帯',0,1],snow:['降雪',0,1],pvp:['対人戦',0,1],destruction:['地形破壊',0,1],damage:['ダメージ倍率',0,3],capacity:['能力種類数',1,38]};
 function msg(t){$('status').textContent=t}
-async function api(data,extra=''){let r=await fetch('/api/world-admin'+extra,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+key,...(data?{'Content-Type':'application/json'}:{})},body:data?JSON.stringify(data):undefined,cache:'no-store'});let v=await r.json();if(!r.ok)throw Error(v.error||'通信エラー');return v}
+function signedOut(){
+ clearInterval(timer);$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;
+ state=null;selected.clear()
+}
+async function api(data,extra='',credential=''){
+ const headers={'X-UKB-Admin':'1'};
+ if(credential)headers.Authorization='Bearer '+credential;
+ if(data)headers['Content-Type']='application/json';
+ const r=await fetch('/api/world-admin'+extra,{method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,cache:'no-store',credentials:'same-origin'});
+ const v=await r.json();
+ if(r.status===401)signedOut();
+ if(!r.ok)throw Error(v.error||'通信エラー');
+ return v
+}
 function render(v,settings=false){state=v;$('count').textContent=v.players.filter(p=>!p.bot).length+' + BOT '+v.players.filter(p=>p.bot).length;$('info').textContent='世界時間 '+Math.floor(v.time)+' 秒｜瓦礫 '+v.rubble+' 個｜破壊箇所 '+v.broken+' 件';let list=$('players');list.replaceChildren();if(!v.players.length)list.textContent='参加者なし';for(let p of v.players){let label=document.createElement('label'),c=document.createElement('input'),s=document.createElement('span'),detail=document.createElement('small'),hp=document.createElement('b');c.type='checkbox';c.checked=selected.has(p.id);c.onchange=()=>c.checked?selected.add(p.id):selected.delete(p.id);s.textContent=p.name+(p.bot?'（強さ '+p.bot.difficulty+'｜'+({free:'自由',enemy:'敵対',ally:'味方',neutral:'中立'}[p.bot.mode]||'自由')+'）':'');detail.textContent=Math.round(p.x)+', '+Math.round(p.y)+', '+Math.round(p.z)+' m｜'+Object.entries(p.bag||{}).map(([a,n])=>a+' ×'+n).join('、');s.append(detail);hp.textContent=Math.round(p.hp)+' HP';label.append(c,s,hp);list.append(label)}
 if(settings||!$('rules').children.length){$('rules').replaceChildren();for(let [k,[label,min,max]] of Object.entries(defs)){let l=document.createElement('label'),i;if(['night','snow','pvp','destruction'].includes(k)){i=document.createElement('select');for(let n=0;n<2;n++){let o=document.createElement('option');o.value=n;o.textContent=k==='night'?(n?'夜':'昼'):(n?'ON':'OFF');i.append(o)}}else{i=document.createElement('input');i.type='number';i.min=min;i.max=max;i.step='any'}i.name=k;i.value=v.rules[k];l.textContent=label;l.append(i);$('rules').append(l)}}
 if(!$('power').children.length)for(let p of v.powers){let o=document.createElement('option');o.textContent=p;$('power').append(o)}drawMap()}
 function drawMap(){let c=$('map'),g=c.getContext('2d'),w=c.width,h=c.height;g.fillStyle='#263a36';g.fillRect(0,0,w,h);g.strokeStyle='#ffffff20';for(let i=0;i<=10;i++){g.beginPath();g.moveTo(i*w/10,0);g.lineTo(i*w/10,h);g.moveTo(0,i*h/10);g.lineTo(w,i*h/10);g.stroke()}const px=x=>(x+5000)/10000*w,pz=z=>(z+5000)/10000*h;g.fillStyle='#b6c5cb';g.font='13px system-ui';for(let [x,z,n] of [[0,0,'街'],[-1100,-1920,'湖'],[-1248,-768,'地下']])g.fillText(n,px(x),pz(z));for(let p of state?.players||[]){g.fillStyle='#86dcba';g.beginPath();g.arc(px(p.x),pz(p.z),4,0,Math.PI*2);g.fill();g.fillText(p.name,px(p.x)+6,pz(p.z))}g.strokeStyle='#fff1a1';g.lineWidth=2;g.beginPath();g.arc(px(+$('x').value),pz(+$('z').value),7,0,Math.PI*2);g.stroke()}
 $('map').onclick=e=>{let r=e.currentTarget.getBoundingClientRect();$('x').value=Math.round((e.clientX-r.left)/r.width*10000-5000);$('z').value=Math.round((e.clientY-r.top)/r.height*10000-5000);drawMap()};for(let k of ['x','z'])$(k).oninput=drawMap;document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>{let [x,z,y]=b.dataset.place.split(',');$('x').value=x;$('z').value=z;$('y').value=y;drawMap()});
-async function refresh(settings=false){if(!key||busy)return;try{render(await api(),settings)}catch(e){msg(e.message)}}
-$('login').querySelector('form').onsubmit=async e=>{e.preventDefault();key=$('key').value;try{render(await api(),true);$('key').value='';$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;msg('接続済み');clearInterval(timer);timer=setInterval(refresh,2500)}catch(e){key='';msg(e.message)}};
-$('logout').onclick=()=>{key='';clearInterval(timer);location.reload()};
+async function refresh(settings=false){if($('dashboard').hidden||busy)return;try{render(await api(),settings)}catch(e){msg(e.message)}}
+async function enter(credential=''){
+ if(busy)return;busy=true;
+ try{
+  const v=await api(null,'',credential);
+  render(v,true);$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;msg('接続済み');
+  clearInterval(timer);timer=setInterval(refresh,2500)
+ }catch(e){msg(credential?'認証できませんでした。'+e.message:e.message)}finally{busy=false}
+}
+$('login').querySelector('form').onsubmit=e=>{e.preventDefault();if(busy)return;const credential=$('key').value.trim();$('key').value='';if(credential)enter(credential)};
+$('logout').onclick=async()=>{try{await api({},'?logout');signedOut();location.reload()}catch(e){msg(e.message)}};
+enter();
 async function action(d){if(busy)return;busy=true;try{render(await api(d),true);msg('反映しました')}catch(e){msg(e.message)}finally{busy=false}}
 const ids=()=>state.players.filter(p=>selected.has(p.id)).map(p=>p.id);
 function target(d){let a=ids();if(!a.length)return msg('プレイヤーを選択してください');action({...d,ids:a})}

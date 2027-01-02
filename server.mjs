@@ -10,6 +10,7 @@ const WORLD='WORLD226';const roomMap=new Map(),maxRooms=24,httpSessions=new Map(
 const server=http.createServer((req,res)=>{
 const path=new URL(req.url,'http://local').pathname
 if(req.headers.origin==='https://nenmatsu-2026.onrender.com'){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin')}
+if(path==='/source/server.mjs'){res.writeHead(404);return res.end()}
 if(path.startsWith('/source/')){let file=path.slice(8);if(['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','battle-vfx.js','rubble.mjs','pose-rig.mjs','technique-motion.mjs','fracture.mjs','camera-motion.mjs','abilities.mjs','sfx.js','index.html'].includes(file)){res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end(fs.readFileSync(file))}}
 if(path==='/api/check-source'&&req.method==='POST'){if(Date.now()-lastSourceCheck<600){res.writeHead(429,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'少し待って再試行してください'}))}lastSourceCheck=Date.now();let buf=[],n=0;req.on('data',b=>{if((n+=b.length)>100000)req.destroy();else buf.push(b)});req.on('end',async()=>{res.setHeader('Content-Type','application/json');try{let {file,source}=JSON.parse(Buffer.concat(buf).toString());if(!['sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','battle-vfx.js','rubble.mjs','pose-rig.mjs','technique-motion.mjs','fracture.mjs','camera-motion.mjs','abilities.mjs','sfx.js','index.html'].includes(file)||typeof source!=='string')throw Error('invalid');if(file==='index.html')throw Error('HTMLはGitHubの差分で確認してください');let es=await import('esbuild');await es.transform(source,{loader:'js'});res.end(JSON.stringify({ok:true}))}catch(e){res.end(JSON.stringify({error:String(e.message).slice(0,180)}))}});return}
 
@@ -31,6 +32,20 @@ function appearance(a={}){let b={...defaults};for(let k of Object.keys(b)){let v
 const ruleBounds={gravity:[2,100],force:[.1,3],speed:[2,28],uses:[1,99],delay:[1,600],respawn:[1,60],range:[2,500],night:[0,1],snow:[0,1],pvp:[0,1],destruction:[0,1],damage:[0,3],capacity:[1,powers.length]}
 function rules(s,p){if(!p||typeof p!=='object')return;for(let [k,b] of Object.entries(ruleBounds))if(Number.isFinite(p[k]))s.rules[k]=['uses','delay','respawn','range','night','snow','pvp','destruction','capacity'].includes(k)?Math.round(clamp(p[k],...b)):clamp(p[k],...b)}
 function input(d={}){let u={};for(let k of ['x','z','yaw','pitch'])u[k]=Number.isFinite(d[k])?clamp(d[k],k==='yaw'?-1e7:k==='pitch'?-1.25:-1,k==='yaw'?1e7:k==='pitch'?1.25:1):0;for(let k of ['fast','guard','jump','recover','near','mic','auto','follow','aim','counter','autoGuard','combo'])u[k]=!!d[k];u.pose=['座る','寝る','手を振る'].includes(d.pose)?d.pose:'';u.target=typeof d.target==='string'?d.target.slice(0,50):'';return u}
+function switchBots(r,enabled){
+ const s=r.s,bots=Object.values(s.players).filter(p=>p.bot);
+ if(enabled===!!bots.length||Date.now()<(r.nextBotToggle||0))return;
+ r.nextBotToggle=Date.now()+1200;
+ if(enabled){
+  if(r.botRoster?.length)for(const b of r.botRoster)addBots(s,1,b.difficulty,b.mode,appearance);
+  else addBots(s,6,30,'free',appearance);
+ }else{
+  r.botRoster=bots.map(p=>({difficulty:p.bot.difficulty,mode:p.bot.mode}));
+  const ids=new Set(bots.map(p=>p.id));
+  removeBots(s,[...ids],r.inputs);
+  for(const k of ['fields','shots','stops','volleys','storms','beams'])if(s[k])s[k]=s[k].filter(a=>!ids.has(a.owner));
+ }
+}
 function admin(r,d){const s=r.s;if(d.rules)rules(s,d.rules);if(s.openWorld){if(d.botAdd)addBots(s,+d.botAdd.count,+d.botAdd.difficulty,d.botAdd.mode,appearance);if(d.botEdit&&Array.isArray(d.ids))editBots(s,d.ids.slice(0,15),d.botEdit.difficulty,d.botEdit.mode);if(d.botRemove&&Array.isArray(d.ids))removeBots(s,d.ids.slice(0,15),r.inputs)}
 if(d.fix){s.collapseQueue=[];s.revision=(s.revision||0)+1;s.broken={};s.cuts={};s.taken={};s.cubeCycles={};s.stops=[];s.damage={};s.collapsed={};s.craters={};s.mounds={};s.debris=[];s.shots=[];s.fields=[];s.beams=[];s.volleys=[]}
 if(d.load&&typeof d.load==='object'){s.collapseQueue=[];s.revision=(s.revision||0)+1;let entries=Object.entries(d.load.broken||{}).slice(0,20000).filter(([k,v])=>/^-?\d+,-?\d+(?::[\w,-]+)?$/.test(k)&&v===1);s.broken=Object.fromEntries(entries);s.cuts=Object.fromEntries(Object.entries(d.load.cuts||{}).slice(0,5500).filter(([k,p])=>/^-?\d+,-?\d+:(wallX|wallZ|slab),\d+,\d+,\d+$/.test(k)&&Array.isArray(p)&&p.length<=32&&p.every(q=>Array.isArray(q)&&q.length>=3&&q.length<=60&&q.every(v=>Array.isArray(v)&&v.length===2&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=30)))));s.craters=Object.fromEntries(Object.entries(d.load.craters||{}).slice(0,6500).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=500));s.mounds=Object.fromEntries(Object.entries(d.load.mounds||{}).slice(0,6000).filter(([k,v])=>/^-?\d+,-?\d+$/.test(k)&&Number.isFinite(v)&&v>=0&&v<=3));s.debris=(Array.isArray(d.load.debris)?d.load.debris:[]).slice(0,r.s.openWorld?600:480).filter(v=>v&&['x','y','z','size','rx','rz'].every(k=>Number.isFinite(v[k]))&&Math.abs(v.x)<=5000&&Math.abs(v.z)<=5000&&v.y>=-500&&v.y<=5000&&v.size>=.1&&v.size<=900).map(v=>({...v,id:s.nextObject++,vx:0,vy:0,vz:0,sleep:v.sleep?1:0,spinX:0,spinZ:0,sx:clamp(Number(v.sx)||v.size,.03,900),sy:clamp(Number(v.sy)||v.size,.03,900),sz:clamp(Number(v.sz)||v.size,.03,900),wood:!!v.wood,structure:v.structure&&/^-?\d+,-?\d+$/.test(v.structure.source)&&Number.isInteger(v.structure.from)&&Number.isInteger(v.structure.to)&&v.structure.from>=0&&v.structure.to>v.structure.from&&v.structure.to<=300?{source:v.structure.source,from:v.structure.from,to:v.structure.to}:null}));s.collapsed={};for(let k of Object.keys(s.broken))if(k.includes(':collapse,')){let [b,f]=k.split(':collapse,');s.collapsed[b]=Math.min(s.collapsed[b]??Infinity,+f)};rules(s,d.load.rules)}
@@ -43,7 +58,20 @@ function worldAdmin(req,res){
  const key=process.env.WORLD_ADMIN_KEY||'',provided=(req.headers.authorization||'').replace(/^Bearer /,'');
  if(key.length<24)return reply(503,{error:'管理者キーが設定されていません'});
  const hash=v=>crypto.createHash('sha256').update(v).digest();
- if(!crypto.timingSafeEqual(hash(key),hash(provided)))return reply(401,{error:'管理者キーが正しくありません'});
+ const direct=!!provided&&crypto.timingSafeEqual(hash(key),hash(provided));
+ const ui=req.headers['x-ukb-admin']==='1'&&(!req.headers['sec-fetch-site']||req.headers['sec-fetch-site']==='same-origin');
+ const ttl=30*86400,name='__Secure-ukbAdmin';
+ const setSession=(value,seconds)=>res.setHeader('Set-Cookie',name+'='+value+'; Max-Age='+seconds+'; Path=/api/world-admin; HttpOnly; Secure; SameSite=Strict');
+ const sign=value=>crypto.createHmac('sha256',key).update('world-admin-session:'+value).digest('base64url');
+ const token=(req.headers.cookie||'').split(';').map(c=>c.trim()).find(c=>c.startsWith(name+'='))?.slice(name.length+1)||'';
+ const [expiry,nonce,signature]=token.split('.');
+ const valid=ui&&!provided&&/^\d{13}\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/.test(token)&&Number(expiry)>Date.now()&&crypto.timingSafeEqual(hash(signature),hash(sign(expiry+'.'+nonce)));
+ if(ui&&req.method==='POST'&&req.url==='/api/world-admin?logout'){setSession('',0);return reply(200,{ok:true})}
+ if(!direct&&!valid)return reply(401,{error:'管理者キーを入力してください'});
+ if(direct&&ui&&req.method==='GET'){
+  const value=(Date.now()+ttl*1000)+'.'+crypto.randomBytes(24).toString('base64url');
+  setSession(value+'.'+sign(value),ttl);
+ }
  if(!['GET','POST'].includes(req.method))return reply(405,{error:'method'});
  let r=roomMap.get(WORLD);
  if(!r){const s=initial();s.openWorld=true;s.craterStep=2;addBots(s,6,30,"free",appearance);r={s,inputs:{},clients:new Map(),dormant:new Map(),tokens:new Map(),models:new Map(),host:null,empty:0};roomMap.set(WORLD,r)}
@@ -73,6 +101,7 @@ sock.on('message',(raw,isBinary)=>{let now=Date.now();if(now-last>1000){last=now
 try{let d=JSON.parse(raw);if(!d||typeof d!=='object')return;let p=r.s.players[id]
 if(d.join){if(!p){p=r.s.players[id]=player(id,appearance(d.join));if(r.s.openWorld){let n=Object.values(r.s.players).filter(q=>!q.bot).length-1;spawn(p,(-3+n%3*3),(-3+Math.floor(n/3)*3),r.s);p.equipped='';p.weapon='拳銃';p.look.preset=Math.round(p.look.preset)}else if(id===r.host)rules(r.s,d.rules)}return}
 if(!p)return
+if(r.s.openWorld&&typeof d.botsEnabled==='boolean'){switchBots(r,d.botsEnabled);return}
 if(d.leave){explicit=true;sock.close();return}
 if(d.look){let model=p.look.model;p.look=appearance(d.look);if(model)p.look.model=model}
 if(d.equip&&r.s.openWorld){if(weapons.includes(d.equip.weapon))p.weapon=d.equip.weapon}

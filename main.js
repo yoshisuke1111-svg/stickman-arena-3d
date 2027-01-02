@@ -47,10 +47,11 @@ function movePower(e){if(castUI?.pointer!==e.pointerId)return;let pt=logicalPoin
 function finishPower(e,fire){if(!castUI||castUI.pointer!==e.pointerId)return;let old=castUI;castUI=null;old.button.classList.remove('charging');old.button.style.setProperty('--charge','0%');if(fire)hit(old.power);else sendCast({castCancel:true})}
 function updatePowerButtons(p){
  let box=$('lootSkills'),all=Object.entries(p?.bag||{}).filter(([a,n])=>abilities[a]&&n>0);
- // Independent upper-right inventory. Only overflow reveals scroll arrows.
+
  const stage=$('gameStage'),tray=$('powerTray'),layout=powerLayout(stage.clientWidth,stage.clientHeight,all.length);
  tray.hidden=!all.length;
- $('powerPrev').hidden=$('powerNext').hidden=!layout.scrolling;
+ box.style.setProperty('--power-cols',layout.cols);
+ box.style.setProperty('--power-font',Math.max(8,layout.font)+'px');
  box.style.setProperty('--power-rows',layout.rows);
  box.style.setProperty('--power-w',layout.keyW+'px');
  box.style.setProperty('--power-h',layout.keyH+'px');
@@ -59,14 +60,16 @@ function updatePowerButtons(p){
  let entries=all;
  for(let b of [...box.querySelectorAll('button')])if(!entries.some(([a])=>b.dataset.power===a)){if(castUI?.button===b)finishPower({pointerId:castUI.pointer},false);b.remove()}
  for(let [power,n] of entries){let b=[...box.querySelectorAll('button')].find(el=>el.dataset.power===power),meta=abilities[power];if(!b){b=document.createElement('button');b.className='powerKey';b.dataset.power=power;b.dataset.tier=meta.tier;b.style.setProperty('--ability-color',meta.color);let label=document.createElement('span');label.className='powerName';label.textContent=power;let count=document.createElement('b');count.className='powerCount';b.append(label,count);b.title=meta.charge?'タップで発動・長押しで溜め、ドラッグで照準':'タップで発動';b.onpointerdown=e=>startPower(b,power,e);b.onpointermove=movePower;b.onpointerup=e=>finishPower(e,true);b.onpointercancel=e=>finishPower(e,false);b.onlostpointercapture=e=>finishPower(e,false);b.onclick=e=>{if(e.detail===0&&!castUI)hit(power)};box.append(b)}
- b.querySelector('.powerCount').textContent='×'+n;
+ const short=layout.font<8;
+ b.querySelector('.powerName').textContent=short?power.slice(0,2):power;
+ b.querySelector('.powerCount').textContent=short?n:'×'+n;
+ b.setAttribute('aria-label',power+' 残り'+n+'回');
  }
- refreshPowerScroll();
 }
-function refreshPowerScroll(){let box=$('lootSkills');$('powerPrev').disabled=box.scrollLeft<=1;$('powerNext').disabled=box.scrollLeft+box.clientWidth>=box.scrollWidth-1}
-$('lootSkills').addEventListener('scroll',refreshPowerScroll,{passive:true});
-for(let [id,dir] of [['powerPrev',-1],['powerNext',1]])$(id).onclick=()=>{let box=$('lootSkills'),first=box.querySelector('button');if(first)box.scrollBy({left:dir*(first.offsetWidth+7),behavior:'smooth'})};
-window.addEventListener('resize',()=>{if(!castUI&&started)updatePowerButtons(s.players[id])});
+on('botSwitch',()=>{
+ if(started&&s.openWorld&&socket?.readyState===1)socket.send(JSON.stringify({botsEnabled:!Object.values(s.players).some(q=>q.bot)}))
+});
+window.addEventListener('resize',()=>{if(started)updatePowerButtons(s.players[id])});
 // iOS can disregard viewport zoom limits. Keep native zoom gestures off the game
 // surface, while preserving scrolling and editing inside settings dialogs.
 let lastTap=0,lastTapX=0,lastTapY=0;
@@ -139,7 +142,11 @@ if(!started&&!editing&&!titleFailed){try{titleWorld.time=t/1000;draw(titleWorld,
 if(started&&s.players[id]?.dash){const d=s.players[id].dash;yaw=Math.atan2(d.x,-d.z);pitch=clamp(-Math.atan2(d.y,Math.hypot(d.x,d.z)),-1.22,1.22)}
 if(started||editing){try{draw(s,id,yaw,pitch,editing?look:null,dt,firstPerson,cameraDistance,false,shakeEnabled,motionStrength,Math.max(0,(performance.now()-receivedAt)/1000))}catch(e){console.error(e);if(!started)$('home').hidden=false;if(!window.renderWarned){window.renderWarned=true;msg('3D表示エラー '+e.message)}requestAnimationFrame(frame);return}}
 if(started&&s.players[id]){let p=s.players[id],k=JSON.stringify(p.bag)
-if(t-hudAt>=100){hudAt=t;let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('run').textContent=p.dash?'突進中':wait>0?wait.toFixed(1)+'秒':'突進'
+if(t-hudAt>=100){hudAt=t;
+ const bots=Object.values(s.players).some(q=>q.bot),toggle=$('botSwitch');
+ toggle.hidden=!s.openWorld;
+ if(toggle.getAttribute('aria-pressed')!==String(bots)){toggle.setAttribute('aria-pressed',String(bots));toggle.textContent=bots?'BOT ON':'BOT OFF'}
+ let wait=Math.max(0,(p.dashReady||0)-s.time);$('run').dataset.cooling=wait>0?'1':'0';$('runLabel').textContent=p.dash?'突進中':wait>0?wait.toFixed(1)+'秒':'突進'
 $('status').textContent=Object.values(s.players).filter(q=>!q.bot).length+'人'+(Object.values(s.players).some(q=>q.bot)?' + BOT '+Object.values(s.players).filter(q=>q.bot).length:'')+'　'+Math.round(p.hp)+'/'+MAX_HP
 $('hp').max=MAX_HP;$('hp').value=p.hp;$('pos').textContent=p.dead?'復活まで '+Math.ceil(p.dead-s.time)+'秒':p.freeze?'時間停止':p.fly?'飛行 '+Math.ceil(p.fly)+'秒':p.shield?'障壁 '+Math.ceil(p.shield)+'秒':'高度 '+Math.round(p.y)+' m';
 }if(k!==bag){bag=k;updatePowerButtons(p)}
@@ -182,7 +189,7 @@ setTimeout(async()=>{try{let d=await post('/api/connect',{type,code,resume});if(
 return w
 }
 
-const sourceFiles=['hud-layout.mjs','touch-controls.mjs','sim.mjs','render.js','avatar.js','main.js','voice.js','server.mjs','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
+const sourceFiles=['hud-layout.mjs','touch-controls.mjs','sim.mjs','render.js','avatar.js','main.js','voice.js','model-format.mjs','imported-avatar.js','rubble.mjs','pose-rig.mjs','camera-motion.mjs','index.html']
 async function sourceEditor(){
 modal('コード編集','<label>ファイル<select id="filePick">'+sourceFiles.map(f=>'<option>'+f+'</option>').join('')+'</select></label><textarea id="codeText" style="height:42vh" spellcheck="false"></textarea><label>置換する文字列<textarea style="height:8vh" id="oldCode"></textarea></label><label>置換後<textarea style="height:8vh" id="newCode"></textarea></label><div class=row><button id="replacePart">部分置換</button><button id="verifyCode">構文確認</button><button id="copyCode">コピー</button><button id="undoCode">元に戻す</button><button id="commitCode">GitHubで反映</button><button id="saveCode">履歴に保存</button><button id="exportCode">ファイル保存</button></div><label>保存履歴<select id="codeHistory"></select><button id="restoreCode">復元</button></label><small>公開反映はGitHubにログインしてコミットしてください。部屋参加者には公開コードの編集権限を与えません。</small>')
 let original='',dir=window.onlineServer?location.origin:'https://teiyosan-ukb.onrender.com'
